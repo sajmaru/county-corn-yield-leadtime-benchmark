@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date, timedelta
 
 import pandas as pd
 
@@ -15,9 +16,19 @@ class ForecastDate:
 
     label: str
     lead_months: int
+    issue_month: int
+    issue_day: int
     max_month: int
     nass_features: tuple[str, ...]
     description: str
+
+    def issue_date(self, year: int) -> date:
+        """Return the nominal retrospective issue date for ``year``."""
+        return date(year, self.issue_month, self.issue_day)
+
+    def observation_cutoff(self, year: int) -> date:
+        """Return the last completed observation day admitted by this design."""
+        return self.issue_date(year) - timedelta(days=1)
 
 
 SMART_SAT_ONLY = [
@@ -66,37 +77,91 @@ MONTHLY_PREFIXES = (
     WEATHER_MONTHLY + HEATSTRESS_MONTHLY + DROUGHT_MONTHLY + SATELLITE_MONTHLY
 )
 
-NASS_PLANTING = ("nass_wk_plant50", "nass_wk_plant90")
-NASS_JULY = ("nass_wk_silk50", "nass_cond_jul_gex")
-NASS_AUGUST = ("nass_cond_aug_gex",)
+# NASS threshold features store the week when a threshold was eventually met.
+# They are admitted only after the released state-year values are safely within
+# the completed observation window. This is conservative observation-period
+# gating, not a reconstruction of historical product publication timestamps.
+NASS_PLANTING_COMPLETE = ("nass_wk_plant50", "nass_wk_plant90")
+NASS_JULY_CONDITION = ("nass_cond_jul_gex",)
+NASS_SILKING_COMPLETE = ("nass_wk_silk50",)
+NASS_AUGUST_CONDITION = ("nass_cond_aug_gex",)
 NASS_END = ("nass_cond_end_gex", "nass_cond_mean_gex", "nass_cond_min_gex")
 
 FORECAST_DATES = [
-    ForecastDate("Apr 1", 6, 0, (), "Pre-season: soil, history, trend only"),
-    ForecastDate("Jun 1", 4, 5, NASS_PLANTING, "Jan-May weather and planting"),
-    ForecastDate("Jul 1", 3, 6, NASS_PLANTING, "June weather and vegetation"),
+    ForecastDate("Apr 1", 6, 4, 1, 0, (), "Pre-season: soil, history, trend only"),
+    ForecastDate(
+        "Jun 1",
+        4,
+        6,
+        1,
+        5,
+        (),
+        "Completed January-May observations; no eventual NASS thresholds",
+    ),
+    ForecastDate(
+        "Jul 1",
+        3,
+        7,
+        1,
+        6,
+        NASS_PLANTING_COMPLETE,
+        "Completed June observations and planting thresholds",
+    ),
     ForecastDate(
         "Aug 1",
         2,
+        8,
+        1,
         7,
-        NASS_PLANTING + NASS_JULY,
-        "Full July, silking, and July condition",
+        NASS_PLANTING_COMPLETE + NASS_JULY_CONDITION,
+        "Completed July observations and July condition",
     ),
     ForecastDate(
         "Sep 1",
         1,
+        9,
+        1,
         8,
-        NASS_PLANTING + NASS_JULY + NASS_AUGUST,
-        "August weather, vegetation, and condition",
+        NASS_PLANTING_COMPLETE
+        + NASS_JULY_CONDITION
+        + NASS_SILKING_COMPLETE
+        + NASS_AUGUST_CONDITION,
+        "Completed August observations, silking, and August condition",
     ),
     ForecastDate(
         "End of season",
         0,
+        12,
+        1,
         10,
-        NASS_PLANTING + NASS_JULY + NASS_AUGUST + NASS_END,
-        "All season features and final condition",
+        NASS_PLANTING_COMPLETE
+        + NASS_JULY_CONDITION
+        + NASS_SILKING_COMPLETE
+        + NASS_AUGUST_CONDITION
+        + NASS_END,
+        "December 1 issue date; January-October predictors and final condition",
     ),
 ]
+
+
+def availability_manifest(year: int = 2025) -> pd.DataFrame:
+    """Return the explicit issue-date and feature-window rules."""
+    rows = []
+    for order, forecast in enumerate(FORECAST_DATES):
+        rows.append(
+            {
+                "date_order": order,
+                "date_label": forecast.label,
+                "lead_months": forecast.lead_months,
+                "issue_date": forecast.issue_date(year).isoformat(),
+                "observation_cutoff": forecast.observation_cutoff(year).isoformat(),
+                "max_observation_month": forecast.max_month,
+                "nass_features": ";".join(forecast.nass_features),
+                "availability_basis": "retrospective_observation_window",
+                "description": forecast.description,
+            }
+        )
+    return pd.DataFrame(rows)
 
 
 def valid(data: pd.DataFrame, features: list[str] | tuple[str, ...]) -> list[str]:

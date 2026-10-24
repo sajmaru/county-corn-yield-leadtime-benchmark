@@ -6,6 +6,7 @@ import pandas as pd
 
 from reproducible_benchmark.config import TABLE_DIR, TARGET
 from reproducible_benchmark.feature_selection import FORBIDDEN_COLUMNS, is_forbidden_feature
+from reproducible_benchmark.features import FORECAST_DATES
 from reproducible_benchmark.history import HISTORY_FEATURES, prepare_loyo_fold
 
 SELECTION_FILES = [
@@ -34,7 +35,8 @@ def assert_leadtime_rules(frame: pd.DataFrame) -> None:
         if not bad_nass.empty:
             raise AssertionError(f"NASS feature selected in no_nass lead-time variant:\n{bad_nass.head(20)}")
 
-    month_limits = {0: 0, 1: 5, 2: 6, 3: 7, 4: 8, 5: 10}
+    month_limits = {order: item.max_month for order, item in enumerate(FORECAST_DATES)}
+    nass_limits = {order: set(item.nass_features) for order, item in enumerate(FORECAST_DATES)}
     monthly_prefixes = (
         "tmax_", "tmin_", "precip_", "vpd_", "srad_", "eto_",
         "gdd_", "kdd_", "edd_", "spei90_", "spi90_", "pdsi_",
@@ -43,13 +45,20 @@ def assert_leadtime_rules(frame: pd.DataFrame) -> None:
     )
     for _, row in selected.iterrows():
         feature = str(row["feature"])
+        date_order = int(row["date_order"])
+        if len(feature) >= 4 and feature[-3] == "w" and feature[-2:].isdigit():
+            raise AssertionError(f"Weekly weather feature selected: {feature}")
+        if feature.startswith("nass_") and feature not in nass_limits[date_order]:
+            raise AssertionError(
+                f"Unavailable NASS feature selected for {row['date_label']}: {feature}"
+            )
         if not feature.startswith(monthly_prefixes):
             continue
         try:
             month = int(feature.rsplit("_", 1)[-1])
         except ValueError:
             continue
-        allowed = month_limits[int(row["date_order"])]
+        allowed = month_limits[date_order]
         if month > allowed:
             raise AssertionError(
                 f"Future monthly feature selected for {row['date_label']}: {feature} > month {allowed}"

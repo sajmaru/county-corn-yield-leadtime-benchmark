@@ -38,7 +38,13 @@ def fetch_progress_condition(config: PipelineConfig | None = None) -> pd.DataFra
 
 
 def aggregate_state_year_features(raw: pd.DataFrame) -> pd.DataFrame:
-    """Convert weekly NASS rows into one state-year feature row."""
+    """Convert weekly NASS rows into one state-year summary row.
+
+    Threshold columns record when an event was eventually reached; they are not
+    snapshots available on every earlier issue date. The benchmark's
+    ``FORECAST_DATES`` conservatively delays these columns until their completed
+    observation windows. Publication latency is not reconstructed here.
+    """
     data = raw.copy()
     data["value_num"] = data["Value"].apply(value_to_float)
     data["year"] = data["year"].astype(int)

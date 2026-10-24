@@ -37,6 +37,11 @@ def run_detailed_leadtime(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFram
     bar = tqdm(total=len(combos), desc="Lead-time (date×NASS)", unit="combo") if tqdm else None
 
     for date_order, forecast_date, variant, with_nass in combos:
+        availability = {
+            "issue_date_mmdd": f"{forecast_date.issue_month:02d}-{forecast_date.issue_day:02d}",
+            "max_observation_month": forecast_date.max_month,
+            "availability_basis": "retrospective_observation_window",
+        }
         candidates = leadtime_features(data, forecast_date, with_nass=with_nass)
         if bar is not None:
             bar.set_postfix_str(f"{forecast_date.label} {variant} ({len(candidates)} cand)")
@@ -56,6 +61,7 @@ def run_detailed_leadtime(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFram
                 "date_label": forecast_date.label,
                 "date_order": date_order,
                 "variant": variant,
+                **availability,
             },
         )
         row = {
@@ -66,6 +72,7 @@ def run_detailed_leadtime(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFram
             "n_candidates": len(candidates),
             "n_features": min(len(candidates), selection_config.max_features),
             "description": forecast_date.description,
+            **availability,
         }
         for protocol, metrics in result.items():
             row.update(_flatten(protocol, metrics))
@@ -81,6 +88,7 @@ def run_detailed_leadtime(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFram
                         "r2": fold["r2"],
                         "n_candidates": fold["n_candidates"],
                         "n_selected": fold["n_selected"],
+                        **availability,
                     }
                 )
             selection_rows.extend(metrics.get("selection_rows", []))

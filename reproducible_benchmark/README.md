@@ -25,6 +25,7 @@ python -m reproducible_benchmark.scripts.run_leadtime_paper
 python -m reproducible_benchmark.scripts.run_significance_tests
 python -m reproducible_benchmark.scripts.write_results_latex
 python -m reproducible_benchmark.scripts.audit_no_leakage
+python -m reproducible_benchmark.scripts.write_availability_manifest
 ```
 
 - `run_significance_tests.py` runs paired Wilcoxon/t-tests between
@@ -36,6 +37,17 @@ python -m reproducible_benchmark.scripts.audit_no_leakage
   fails loudly if a forbidden or future-dated column was ever selected.
 
 ## Lead-time analysis
+
+Issue dates use conservative retrospective observation-window gating: a June 1
+experiment may use completed observations through May 31, but this benchmark
+does not claim to reconstruct every product's historical publication latency.
+Eventual NASS planting and silking threshold features are delayed until their
+observation windows are complete. The end-of-season issue date is December 1,
+with monthly environmental predictors through October and final crop condition.
+The released weekly GRIDMET columns are intentionally excluded from this tabular
+benchmark; the modeled temporal inputs are month-indexed columns. This avoids
+implying that short weekly stress windows were evaluated when they were not.
+`write_availability_manifest.py` exports the issue-date rules explicitly.
 
 `run_leadtime.py` is the compact clean reproduction path for lead-time tables.
 `run_leadtime_paper.py` is the full paper version migrated from the original
