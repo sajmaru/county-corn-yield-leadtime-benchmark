@@ -46,9 +46,12 @@ per-fold results, LaTeX table, and five paper figures.
 
 The exploratory code used `yield_trend` computed from the full county record as a
 feature. That is useful for descriptive decomposition, but it can leak future
-information in an operational forecast. The clean benchmark therefore creates
-`yield_trend_past`, estimated only from years before the prediction year within
-each county. All main forecast experiments use this past-only trend feature.
+information in an operational forecast. The clean benchmark now rebuilds all
+four target-derived history predictors inside the validation design. Each row
+uses only earlier yields from its county, and a LOYO held-out year's targets are
+also masked when histories are constructed for later training rows. The
+adversarial 2012 mutation check lives in `tests/test_history.py` and is repeated
+by `scripts/audit_no_leakage.py`.
 
 The prediction target remains raw NASS county yield in bushels per acre
 (`yield_bu_acre`). Yield anomaly is retained for interpretation and diagnostics,

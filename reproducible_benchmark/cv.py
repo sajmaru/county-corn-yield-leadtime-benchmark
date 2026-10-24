@@ -10,6 +10,7 @@ from sklearn.preprocessing import StandardScaler
 
 from .config import TARGET
 from .feature_selection import SelectionConfig, select_features_train_only
+from .history import prepare_loyo_fold, rebuild_history_features
 from .models import build_model
 
 
@@ -81,8 +82,7 @@ def leave_one_year_out(
     fold_rows: list[dict] = []
 
     for year in sorted(data["year"].unique()):
-        train = data[data["year"] != year]
-        test = data[data["year"] == year]
+        train, test = prepare_loyo_fold(data, int(year), target=target)
         y_test, pred = _fit_predict(train, test, features, target, model_name)
         all_true.extend(y_test)
         all_pred.extend(pred)
@@ -104,6 +104,7 @@ def walk_forward(
 ) -> dict:
     """Train on past years only and test the next year."""
     years = sorted(data["year"].unique())
+    history_data = rebuild_history_features(data, target=target)
     all_true: list[float] = []
     all_pred: list[float] = []
     fold_rows: list[dict] = []
@@ -111,8 +112,8 @@ def walk_forward(
     for i, year in enumerate(years):
         if i < min_train_years:
             continue
-        train = data[data["year"] < year]
-        test = data[data["year"] == year]
+        train = history_data[history_data["year"] < year]
+        test = history_data[history_data["year"] == year]
         if len(train) == 0 or len(test) == 0:
             continue
         y_test, pred = _fit_predict(train, test, features, target, model_name)
@@ -134,13 +135,14 @@ def leave_one_state_out(
     return_folds: bool = False,
 ) -> dict:
     """Hold out each state FIPS code and pool predictions."""
+    history_data = rebuild_history_features(data, target=target)
     all_true: list[float] = []
     all_pred: list[float] = []
     fold_rows: list[dict] = []
 
-    for state in sorted(data["state_fips"].unique()):
-        train = data[data["state_fips"] != state]
-        test = data[data["state_fips"] == state]
+    for state in sorted(history_data["state_fips"].unique()):
+        train = history_data[history_data["state_fips"] != state]
+        test = history_data[history_data["state_fips"] == state]
         y_test, pred = _fit_predict(train, test, features, target, model_name)
         all_true.extend(y_test)
         all_pred.extend(pred)
@@ -211,8 +213,7 @@ def leave_one_year_out_nested_selection(
     base_meta = metadata or {}
 
     for year in sorted(data["year"].unique()):
-        train = data[data["year"] != year]
-        test = data[data["year"] == year]
+        train, test = prepare_loyo_fold(data, int(year), target=target)
         y_test, pred, selected, ranking = _fit_predict_with_selected(
             train, test, candidates, target, model_name, selection_config
         )
@@ -259,6 +260,7 @@ def walk_forward_nested_selection(
 ) -> dict:
     """Walk-forward CV with train-only nested feature selection."""
     years = sorted(data["year"].unique())
+    history_data = rebuild_history_features(data, target=target)
     all_true: list[float] = []
     all_pred: list[float] = []
     fold_rows: list[dict] = []
@@ -268,8 +270,8 @@ def walk_forward_nested_selection(
     for i, year in enumerate(years):
         if i < min_train_years:
             continue
-        train = data[data["year"] < year]
-        test = data[data["year"] == year]
+        train = history_data[history_data["year"] < year]
+        test = history_data[history_data["year"] == year]
         if len(train) == 0 or len(test) == 0:
             continue
         y_test, pred, selected, ranking = _fit_predict_with_selected(
@@ -316,15 +318,16 @@ def leave_one_state_out_nested_selection(
     metadata: dict | None = None,
 ) -> dict:
     """LOSO with feature selection nested inside each held-out-state fold."""
+    history_data = rebuild_history_features(data, target=target)
     all_true: list[float] = []
     all_pred: list[float] = []
     fold_rows: list[dict] = []
     selection_rows: list[dict] = []
     base_meta = metadata or {}
 
-    for state in sorted(data["state_fips"].unique()):
-        train = data[data["state_fips"] != state]
-        test = data[data["state_fips"] == state]
+    for state in sorted(history_data["state_fips"].unique()):
+        train = history_data[history_data["state_fips"] != state]
+        test = history_data[history_data["state_fips"] == state]
         y_test, pred, selected, ranking = _fit_predict_with_selected(
             train, test, candidates, target, model_name, selection_config
         )

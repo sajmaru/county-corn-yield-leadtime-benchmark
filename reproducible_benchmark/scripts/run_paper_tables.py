@@ -18,6 +18,7 @@ from reproducible_benchmark.feature_selection import (
     end_of_season_candidate_features,
     select_features_train_only,
 )
+from reproducible_benchmark.history import prepare_loyo_fold, rebuild_history_features
 from reproducible_benchmark.models import build_model
 
 MODEL_NAMES = ("ridge", "rf", "hgb")
@@ -25,8 +26,10 @@ PROTOCOLS = ("loyo", "wf", "loso")
 
 
 def _count_folds(data: pd.DataFrame) -> int:
-    """Total (protocol, fold) pairs, for progress bars."""
-    return sum(1 for protocol in PROTOCOLS for _ in protocol_splits(data, protocol))
+    """Total (protocol, fold) pairs, without constructing fold data."""
+    n_years = data["year"].nunique()
+    n_states = data["state_fips"].nunique()
+    return int(n_years + max(0, n_years - 5) + n_states)
 
 
 def iter_protocol_folds(data: pd.DataFrame, desc: str):
@@ -62,22 +65,29 @@ def flatten_result(prefix: str, result: dict) -> dict[str, float]:
 
 
 def protocol_splits(data: pd.DataFrame, protocol: str):
-    """Yield fold label, train data, and test data for one protocol."""
+    """Yield folds after rebuilding target-derived histories safely."""
     if protocol == "loyo":
         for year in sorted(data["year"].unique()):
-            yield int(year), data[data["year"] != year], data[data["year"] == year]
+            train, test = prepare_loyo_fold(data, int(year))
+            yield int(year), train, test
     elif protocol == "wf":
-        years = sorted(data["year"].unique())
+        history_data = rebuild_history_features(data)
+        years = sorted(history_data["year"].unique())
         for idx, year in enumerate(years):
             if idx < 5:
                 continue
-            train = data[data["year"] < year]
-            test = data[data["year"] == year]
+            train = history_data[history_data["year"] < year]
+            test = history_data[history_data["year"] == year]
             if len(train) and len(test):
                 yield int(year), train, test
     elif protocol == "loso":
-        for state in sorted(data["state_fips"].unique()):
-            yield str(state), data[data["state_fips"] != state], data[data["state_fips"] == state]
+        history_data = rebuild_history_features(data)
+        for state in sorted(history_data["state_fips"].unique()):
+            yield (
+                str(state),
+                history_data[history_data["state_fips"] != state],
+                history_data[history_data["state_fips"] == state],
+            )
     else:
         raise ValueError(f"Unknown protocol: {protocol}")
 

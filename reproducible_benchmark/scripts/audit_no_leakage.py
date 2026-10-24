@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import pandas as pd
 
-from reproducible_benchmark.config import TABLE_DIR
+from reproducible_benchmark.config import TABLE_DIR, TARGET
 from reproducible_benchmark.feature_selection import FORBIDDEN_COLUMNS, is_forbidden_feature
+from reproducible_benchmark.history import HISTORY_FEATURES, prepare_loyo_fold
 
 SELECTION_FILES = [
     "model_comparison_feature_selection.csv",
@@ -55,6 +56,27 @@ def assert_leadtime_rules(frame: pd.DataFrame) -> None:
             )
 
 
+def assert_loyo_history_is_fold_safe() -> None:
+    """Adversarially verify that held-out targets cannot alter training history."""
+    data = pd.DataFrame(
+        {
+            "FIPS": ["19001"] * 7,
+            "year": list(range(2008, 2015)),
+            TARGET: [10, 20, 30, 40, 50, 60, 70],
+        }
+    )
+    baseline, _ = prepare_loyo_fold(data, 2012)
+    mutated = data.copy()
+    mutated.loc[mutated["year"] == 2012, TARGET] = 10_000
+    changed, _ = prepare_loyo_fold(mutated, 2012)
+    columns = ["FIPS", "year", *HISTORY_FEATURES]
+    pd.testing.assert_frame_equal(
+        baseline[columns].reset_index(drop=True),
+        changed[columns].reset_index(drop=True),
+    )
+    print("OK synthetic LOYO history mutation audit")
+
+
 def audit_file(path) -> None:
     frame = pd.read_csv(path)
     required = {"feature", "selected", "protocol", "fold", "n_train", "n_test"}
@@ -68,6 +90,7 @@ def audit_file(path) -> None:
 
 
 def main() -> None:
+    assert_loyo_history_is_fold_safe()
     missing = []
     for name in SELECTION_FILES:
         path = TABLE_DIR / name
@@ -81,7 +104,7 @@ def main() -> None:
             print(f"  {path}")
         print("Run experiments, then rerun this audit for full verification.")
     else:
-        print("All nested-selection leakage audits passed.")
+        print("All configured leakage audits passed.")
 
 
 if __name__ == "__main__":

@@ -26,6 +26,8 @@ def load_benchmark_matrix(path=INPUT_MATRIX) -> pd.DataFrame:
     data = data.dropna(subset=REQUIRED_COLUMNS).copy()
     data = data.sort_values(["FIPS", "year"]).reset_index(drop=True)
     data["state_fips"] = data["FIPS"].str[:2]
+    # This creates the column needed to define candidate pools. Cross-validation
+    # rebuilds every target-derived history feature inside its fold.
     return add_past_only_trend(data)
 
 
@@ -34,8 +36,10 @@ def add_past_only_trend(data: pd.DataFrame, min_years: int = 3) -> pd.DataFrame:
 
     The original exploratory notebooks include ``yield_trend`` estimated from the
     full county record. That is fine for descriptive anomaly analysis, but not as
-    a forecast input. This function creates ``yield_trend_past`` so each row uses
-    only prior yields from the same county.
+    a forecast input. This helper creates the initial row-wise column needed for
+    candidate discovery. The CV layer replaces it, together with all lagged-yield
+    features, using ``history.rebuild_history_features`` inside the validation
+    design so held-out LOYO targets cannot enter later training histories.
 
     For the first few years of a county record, when fewer than ``min_years``
     past observations exist, the feature is left missing and later imputed from
