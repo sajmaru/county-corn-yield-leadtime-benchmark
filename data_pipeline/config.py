@@ -8,6 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ENV_PATH = ROOT / ".env"
+PARENT_ENV_PATH = ROOT.parent / ".env"
 DEFAULT_DATA_DIR = ROOT / "USA_data" / "benchmark"
 CACHE_DIR = ROOT / "data_pipeline" / "cache"
 OUTPUT_DIR = ROOT / "data_pipeline" / "outputs"
@@ -28,21 +29,25 @@ STATES = {
 }
 
 
-def load_dotenv(path: Path = ENV_PATH) -> None:
-    """Load simple KEY=VALUE pairs from .env without adding a dependency.
+def load_dotenv(path: Path | None = None) -> None:
+    """Load simple ``KEY=VALUE`` pairs without adding a dependency.
 
-    Existing environment variables win over values in the file.
+    A standalone checkout uses ``ROOT/.env``. This repository's nested layout
+    may instead use the parent project's ``.env``. Existing environment values
+    and the nearer file always win.
     """
-    if not path.exists():
-        return
-    for raw_line in path.read_text().splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
+    paths = (path,) if path is not None else (ENV_PATH, PARENT_ENV_PATH)
+    for candidate in paths:
+        if not candidate.exists():
             continue
-        key, value = line.split("=", 1)
-        key = key.strip()
-        value = value.strip().strip('"').strip("'")
-        os.environ.setdefault(key, value)
+        for raw_line in candidate.read_text().splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key = key.strip()
+            value = value.strip().strip('"').strip("'")
+            os.environ.setdefault(key, value)
 
 
 @dataclass(frozen=True)

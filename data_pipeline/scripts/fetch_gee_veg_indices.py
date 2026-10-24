@@ -3,11 +3,19 @@
 from __future__ import annotations
 
 import argparse
-import calendar
 from pathlib import Path
 
 from data_pipeline.config import STATES, ensure_dirs, get_config
-from data_pipeline.gee_utils import county_batches, dry_run_summary, initialize_gee, load_counties
+from data_pipeline.date_windows import month_window
+from data_pipeline.gee_utils import (
+    county_batches,
+    dry_run_summary,
+    initialize_gee,
+    load_counties,
+    modis_completed_within,
+)
+
+EXTRACTION_VERSION = "v2_full_windows"
 
 
 def parse_args() -> argparse.Namespace:
@@ -26,17 +34,11 @@ def build_veg_image(ee, year: int):
     """
     bands = []
     for month in range(4, 11):
-        last_day = calendar.monthrange(year, month)[1]
-        start = f"{year}-{month:02d}-01"
-        end = f"{year}-{month:02d}-{last_day}"
+        start, end = month_window(year, month)
         tag = f"{month:02d}"
-        month_end = ee.Date(end).advance(1, "day")
-        modis = (
-            ee.ImageCollection("MODIS/061/MOD09A1")
-            .filterDate(start, end)
-            .filter(ee.Filter.lte("system:time_end", month_end.millis()))
-            .select(["sur_refl_b01", "sur_refl_b02", "sur_refl_b04", "sur_refl_b06"])
-        )
+        modis = modis_completed_within(
+            ee, "MODIS/061/MOD09A1", start, end
+        ).select(["sur_refl_b01", "sur_refl_b02", "sur_refl_b04", "sur_refl_b06"])
         composite = modis.median()
         red = composite.select("sur_refl_b01")
         nir = composite.select("sur_refl_b02")
@@ -71,7 +73,7 @@ def fetch(batch_size: int = 40) -> Path:
     for state_fips, state_name in STATES.items():
         batches = county_batches(counties, ee, state_fips, batch_size=batch_size)
         for year in years:
-            chunk_path = cfg.data_dir / f"veg_{state_fips}_{year}.csv"
+            chunk_path = cfg.data_dir / f"veg_{EXTRACTION_VERSION}_{state_fips}_{year}.csv"
             if chunk_path.exists():
                 rows.append(pd.read_csv(chunk_path, dtype={"FIPS": str}))
                 status = "cached"

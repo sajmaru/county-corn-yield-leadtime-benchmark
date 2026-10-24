@@ -78,11 +78,11 @@ earthengine authenticate
 GEE_PROJECT=your-google-cloud-project-id
 ```
 
-The pipeline uses Earth Engine for crop-masked county summaries of:
+The pipeline uses Earth Engine for county summaries of:
 
-- GRIDMET weather
-- GRIDMET drought indicators
-- MODIS NDVI/EVI/LAI/FPAR/LST products
+- GRIDMET weather and drought indicators, without crop masking
+- MODIS NDVI/EVI/LAI/FPAR, using prior-year CDL corn masks
+- MODIS LST and MOD09A1-derived NDWI/GCI, without crop masking
 - Cropland Data Layer corn masks
 - SRTM elevation
 - OpenLandMap / soil products where applicable
@@ -168,9 +168,15 @@ USA_data/benchmark/benchmark_matrix_dictionary.csv
 ```
 
 The implemented GEE scripts are intentionally checkpointed by state/year where
-needed. Long-running steps can be resumed from existing chunk CSVs. For full
-runs, drop the `--dry-run` flag after credentials, dependencies, and `geo/` are
-available.
+needed. Long-running steps can be resumed from existing chunk CSVs. Extraction
+version `v2_full_windows` uses inclusive-start, exclusive-end windows that cover
+every calendar day; its versioned chunk names deliberately prevent reuse of old
+checkpoints that omitted each window's final day. For full runs, drop the
+`--dry-run` flag after credentials, dependencies, and `geo/` are available.
+
+The monthly GRIDMET/drought/MODIS and MOD09A1-derived indices must be regenerated
+before the revised benchmark is modeled. Weekly GRIDMET extraction is corrected
+too, but those columns remain outside the modeled tabular feature set.
 
 ## Data products and provenance
 
@@ -183,8 +189,9 @@ The benchmark combines public data from these sources:
 | Weather | GRIDMET | `tmax_*`, `tmin_*`, `precip_*`, `vpd_*`, `srad_*`, `eto_*` |
 | Heat stress | GRIDMET daily | `gdd_*`, `kdd_*`, `edd_*` |
 | Drought | GRIDMET drought | `spei90_*`, `spi90_*`, `pdsi_*` |
-| Vegetation | MODIS | `ndvi_*`, `evi_*`, `lai_*`, `fpar_*`, `lst_*` |
-| Water/greenness indices | MODIS-derived | `ndwi_*`, `gci_*` |
+| Corn-masked vegetation | MODIS + prior-year CDL | `ndvi_*`, `evi_*`, `lai_*`, `fpar_*` |
+| Unmasked land temperature | MODIS | `lst_*` |
+| Unmasked water/greenness indices | MODIS-derived | `ndwi_*`, `gci_*` |
 | Soil | OpenLandMap, POLARIS | `soil_*` |
 | Irrigation | LGRIP30 | `lgrip_irrigated_frac` |
 | Geography | Census, SRTM | `lat`, `lon`, `area_km2`, `elevation_m` |
@@ -199,6 +206,19 @@ release). It lists, per feature group:
 - native resolution
 - aggregation method
 - output feature names
+
+## Extraction-window and mask rules
+
+- Earth Engine date filters are `[start, end)`, so monthly `end` is the first
+  day of the next month.
+- The 52 weekly windows cover the whole year once; week 52 contains the final
+  eight days, or nine in leap years.
+- GDD uses base 10°C and a 30°C maximum-temperature cap; KDD and EDD accumulate
+  daily maximum-temperature exceedance above 29°C and 34°C.
+- Forecast years after 2008 use prior-year CDL. Years 2000–2008 use the 2008
+  CDL fallback because national CDL is unavailable earlier. That fallback is
+  retrospective spatial support, not an operationally available early-year
+  mask, and must be disclosed as a limitation.
 
 ## Important leakage rule
 

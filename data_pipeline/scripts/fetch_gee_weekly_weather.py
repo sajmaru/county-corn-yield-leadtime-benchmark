@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timedelta
 from pathlib import Path
 
 from data_pipeline.config import STATES, ensure_dirs, get_config
+from data_pipeline.date_windows import calendar_year_week_ranges
 from data_pipeline.gee_utils import county_batches, dry_run_summary, initialize_gee, load_counties
 
 WEEKLY_VARS = {
@@ -18,6 +18,7 @@ WEEKLY_VARS = {
     "eto": ("eto", "mean", 0.0),
 }
 QUARTERS = [(1, 13, "Q1"), (14, 26, "Q2"), (27, 39, "Q3"), (40, 52, "Q4")]
+EXTRACTION_VERSION = "v2_full_windows"
 
 
 def parse_args() -> argparse.Namespace:
@@ -28,14 +29,8 @@ def parse_args() -> argparse.Namespace:
 
 
 def week_ranges(year: int) -> list[tuple[int, str, str]]:
-    """Return 52 simple 7-day windows for a calendar year."""
-    start = datetime(year, 1, 1)
-    weeks = []
-    for week in range(1, 53):
-        week_start = start + timedelta(days=(week - 1) * 7)
-        week_end = min(week_start + timedelta(days=6), datetime(year, 12, 31))
-        weeks.append((week, week_start.strftime("%Y-%m-%d"), week_end.strftime("%Y-%m-%d")))
-    return weeks
+    """Return 52 complete, contiguous Earth Engine ``[start, end)`` windows."""
+    return calendar_year_week_ranges(year)
 
 
 def quarter_image(ee, year: int, q_start: int, q_end: int):
@@ -76,7 +71,7 @@ def fetch(batch_size: int = 35) -> Path:
     for state_fips, state_name in STATES.items():
         batches = county_batches(counties, ee, state_fips, batch_size=batch_size)
         for year in years:
-            chunk_path = cfg.data_dir / f"weekly_{state_fips}_{year}.csv"
+            chunk_path = cfg.data_dir / f"weekly_{EXTRACTION_VERSION}_{state_fips}_{year}.csv"
             if chunk_path.exists():
                 rows.append(pd.read_csv(chunk_path, dtype={"FIPS": str}))
                 status = "cached"

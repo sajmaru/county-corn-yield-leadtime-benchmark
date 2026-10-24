@@ -11,7 +11,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from .config import STATES, PipelineConfig, ensure_dirs, get_config
-from .gee_utils import county_batches, initialize_gee, load_counties
+from .date_windows import month_window
+from .gee_utils import county_batches, initialize_gee, load_counties, modis_completed_within
 
 ALL_MONTHS = range(1, 13)
 GROWING_MONTHS = range(4, 11)
@@ -39,6 +40,7 @@ MONTHLY_FEATURES = [
     "lst_day",
     "lst_night",
 ]
+EXTRACTION_VERSION = "v2_full_windows"
 SOIL_FEATURES = [
     "soil_organic_carbon",
     "soil_clay_pct",
@@ -48,8 +50,16 @@ SOIL_FEATURES = [
 ]
 
 
+def compute_daily_heat_values(tmax_c: float, tmin_c: float) -> tuple[float, float, float]:
+    """Return scalar GDD, KDD, and EDD values for validation and tests."""
+    gdd = max((min(tmax_c, GDD_CAP) + max(tmin_c, GDD_BASE)) / 2 - GDD_BASE, 0)
+    kdd = max(tmax_c - KDD_THRESHOLD, 0)
+    edd = max(tmax_c - EDD_THRESHOLD, 0)
+    return gdd, kdd, edd
+
+
 def compute_daily_heat_bands(ee, daily_image):
-    """Add daily corn heat-stress bands to one GRIDMET image."""
+    """Add daily corn heat-stress bands using the scalar-tested definitions."""
     tmax_c = daily_image.select("tmmx").subtract(273.15)
     tmin_c = daily_image.select("tmmn").subtract(273.15)
     gdd = (
@@ -66,13 +76,10 @@ def compute_daily_heat_bands(ee, daily_image):
 
 
 def build_monthly_image(ee, year: int, corn_mask):
-    """Build a multi-band monthly feature image for one year."""
-    import calendar
-
+    """Build a multi-band monthly image using complete ``[start, end)`` windows."""
     bands = []
     for month in ALL_MONTHS:
-        start = f"{year}-{month:02d}-01"
-        end = f"{year}-{month:02d}-{calendar.monthrange(year, month)[1]}"
+        start, end = month_window(year, month)
         tag = f"{month:02d}"
 
         gridmet = ee.ImageCollection("IDAHO_EPSCOR/GRIDMET").filterDate(start, end)
@@ -132,7 +139,7 @@ def fetch_monthly_features(
     for state_fips, state_name in STATES.items():
         batches = county_batches(counties, ee, state_fips, batch_size=batch_size)
         for year in years:
-            chunk_path = chunk_dir / f"ext_{state_fips}_{year}.csv"
+            chunk_path = chunk_dir / f"ext_{EXTRACTION_VERSION}_{state_fips}_{year}.csv"
             if chunk_path.exists():
                 frames.append(pd.read_csv(chunk_path, dtype={"FIPS": str}))
                 status = "cached"
@@ -257,16 +264,18 @@ def _fetch_state_year(ee, batches, year: int):
     return pd.DataFrame(rows)
 
 
-def _corn_mask_for_year(ee, year: int):
-    """Build a corn crop mask from LEAK-SAFE prior-year CDL (D3).
+def corn_mask_year(year: int) -> int:
+    """Return the CDL year used for a forecast year.
 
-    For a forecast year Y the previous year's CDL (Y-1) is public before the
-    season starts, so it never leaks the forecast year's own land use while
-    still tracking the evolving corn footprint. GEE `USDA/NASS/CDL` only has
-    reliable national coverage from ~2008, so years <= 2008 use the 2008 layer.
-    An empty-image guard also falls back to 2008 if a given year is missing.
+    The 2008 fallback for 2000--2008 is retrospective spatial support, not an
+    operationally available historical mask, and must be disclosed as such.
     """
-    mask_year = 2008 if year <= 2008 else year - 1
+    return 2008 if year <= 2008 else year - 1
+
+
+def _corn_mask_for_year(ee, year: int):
+    """Build the prior-year CDL corn mask, with the documented 2008 fallback."""
+    mask_year = corn_mask_year(year)
     cdl = ee.ImageCollection("USDA/NASS/CDL").filter(
         ee.Filter.calendarRange(mask_year, mask_year, "year")
     )
@@ -279,31 +288,14 @@ def _corn_mask_for_year(ee, year: int):
     return cdl_image.select("cropland").eq(1)
 
 
-def _modis_within_month(ee, asset: str, start: str, end: str):
-    """MODIS composites whose acquisition window ENDS on/before month-end (D5).
-
-    `filterDate(start, end)` keeps composites intersecting the month; we then
-    drop any whose `system:time_end` spills past the month boundary so a
-    late-July composite extending into early August is not counted as July.
-    `system:time_end` is a standard MODIS property; if a composite lacked it,
-    the lte filter would exclude it (safe, conservative default).
-    """
-    month_end = ee.Date(end).advance(1, "day")
-    return (
-        ee.ImageCollection(asset)
-        .filterDate(start, end)
-        .filter(ee.Filter.lte("system:time_end", month_end.millis()))
-    )
-
-
 def _vegetation_bands(ee, start: str, end: str, tag: str, corn_mask):
-    mod13 = _modis_within_month(ee, "MODIS/061/MOD13Q1", start, end)
+    mod13 = modis_completed_within(ee, "MODIS/061/MOD13Q1", start, end)
     ndvi = mod13.select("NDVI").mean().multiply(0.0001).updateMask(corn_mask).rename(f"ndvi_{tag}")
     evi = mod13.select("EVI").mean().multiply(0.0001).updateMask(corn_mask).rename(f"evi_{tag}")
-    lai_collection = _modis_within_month(ee, "MODIS/061/MOD15A2H", start, end)
+    lai_collection = modis_completed_within(ee, "MODIS/061/MOD15A2H", start, end)
     lai = lai_collection.select("Lai_500m").mean().multiply(0.1).updateMask(corn_mask).rename(f"lai_{tag}")
     fpar = lai_collection.select("Fpar_500m").mean().multiply(0.01).updateMask(corn_mask).rename(f"fpar_{tag}")
-    lst_collection = _modis_within_month(ee, "MODIS/061/MOD11A2", start, end)
+    lst_collection = modis_completed_within(ee, "MODIS/061/MOD11A2", start, end)
     lst_day = lst_collection.select("LST_Day_1km").mean().multiply(0.02).subtract(273.15).rename(f"lst_day_{tag}")
     lst_night = lst_collection.select("LST_Night_1km").mean().multiply(0.02).subtract(273.15).rename(f"lst_night_{tag}")
     return [ndvi, evi, lai, fpar, lst_day, lst_night]

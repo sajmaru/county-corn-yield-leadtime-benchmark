@@ -52,6 +52,22 @@ def county_batches(counties, ee, state_fips: str, batch_size: int = 40):
     return batches
 
 
+def modis_completed_within(ee, asset: str, start: str, end: str):
+    """Return MODIS composites whose acquisition window ends in ``(start, end]``.
+
+    Monthly assignment is based on ``system:time_end``, not time-start, so a
+    composite beginning late in the previous month and completing in the
+    current month is retained exactly once.
+    """
+    month_start = ee.Date(start)
+    month_end = ee.Date(end)
+    return (
+        ee.ImageCollection(asset)
+        .filter(ee.Filter.gt("system:time_end", month_start.millis()))
+        .filter(ee.Filter.lte("system:time_end", month_end.millis()))
+    )
+
+
 def dry_run_summary() -> dict[str, object]:
     """Return a lightweight summary without requiring Earth Engine initialization."""
     geo_present = COUNTY_SHP.exists()
