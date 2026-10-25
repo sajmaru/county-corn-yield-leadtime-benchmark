@@ -27,6 +27,8 @@ python -m reproducible_benchmark.scripts.write_results_latex
 python -m reproducible_benchmark.scripts.audit_no_leakage
 python -m reproducible_benchmark.scripts.write_availability_manifest
 python -m reproducible_benchmark.scripts.run_wf_baselines
+python -m reproducible_benchmark.scripts.run_uncertainty
+python -m reproducible_benchmark.scripts.run_feature_cap_sensitivity
 ```
 
 - `run_significance_tests.py` runs paired Wilcoxon/t-tests between
@@ -69,6 +71,20 @@ observation mean, and a past-only linear trend under walk-forward validation.
 All three use the same sample requiring five prior observations and write
 `wf_historical_baseline_oof.csv`. If model-comparison OOF predictions exist, the
 script also scores learned models on exactly those rows.
+
+## Uncertainty and sensitivity
+
+`run_uncertainty.py` resamples walk-forward test years as clusters and reports
+95% percentile intervals for pooled R², RMSE, and MAE. Adjacent forecast dates
+are compared on identical FIPS-year rows with paired year-cluster resampling.
+July-to-August is marked confirmatory; all other adjacent pairs are explicitly
+exploratory. The script rejects missing dates, mismatched samples, and stale
+matrix hashes rather than quietly comparing convenient leftovers.
+
+Lead-time experiments now run Ridge, RF, and HGB across all six dates. The paper
+figures retain HGB detail and add a WF curve comparing all three model families.
+`run_feature_cap_sensitivity.py` evaluates nested HGB selection caps 40, 65, 81,
+and 100, with cap-specific selection provenance.
 
 ## Important methodological correction
 

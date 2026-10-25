@@ -7,7 +7,12 @@ from datetime import date
 
 import pandas as pd
 
-from reproducible_benchmark.feature_selection import end_of_season_candidate_features
+from reproducible_benchmark.config import TARGET
+from reproducible_benchmark.feature_selection import (
+    SelectionConfig,
+    end_of_season_candidate_features,
+    select_features_train_only,
+)
 from reproducible_benchmark.features import FORECAST_DATES
 
 
@@ -50,6 +55,16 @@ class ForecastAvailabilityTests(unittest.TestCase):
             current = set(forecast.nass_features)
             self.assertTrue(previous <= current, forecast.label)
             previous = current
+
+    def test_selection_provenance_reflects_feature_cap(self) -> None:
+        data = pd.DataFrame({"feature": [1.0, 2.0], TARGET: [10.0, 20.0]})
+        _, ranking = select_features_train_only(
+            data, ["feature"], config=SelectionConfig(max_features=40)
+        )
+        self.assertEqual(
+            set(ranking["selection_method"]),
+            {"nested_rf_treeshap_top40_v1"},
+        )
 
     def test_weekly_weather_is_explicitly_excluded_from_tabular_benchmark(self) -> None:
         data = pd.DataFrame(

@@ -14,6 +14,9 @@ COLORS = {
     "wf": "#E65100",
     "loso": "#2E7D32",
     "nass_gap": "#6A1B9A",
+    "ridge": "#6A1B9A",
+    "rf": "#2E7D32",
+    "hgb": "#1565C0",
 }
 
 
@@ -31,14 +34,55 @@ def write_leadtime_figures(
     import matplotlib.ticker as mticker
 
     _set_style(plt)
+    all_models = results.copy()
+    if "model" in results:
+        results = results[results["model"] == "hgb"].copy()
+    if "model" in per_fold:
+        per_fold = per_fold[per_fold["model"] == "hgb"].copy()
+    if "model" in gap:
+        gap = gap[gap["model"] == "hgb"].copy()
     figure_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
+    if "model" in all_models and all_models["model"].nunique() > 1:
+        written += [_fig_model_curves(all_models, figure_dir, plt)]
     written += [_fig_main_curve(results, figure_dir, plt, mticker)]
     written += [_fig_cv_protocols(results, figure_dir, plt)]
     written += [_fig_nass_gap(results, gap, figure_dir, plt)]
     written += [_fig_per_year_heatmap(per_fold, figure_dir, plt)]
     written += [_fig_rmse_curve(results, figure_dir, plt)]
     return written
+
+
+def _fig_model_curves(results, figure_dir, plt) -> Path:
+    """Plot all learned model families across six WF issue dates."""
+    data = results[results["variant"] == "with_nass"]
+    fig, ax = plt.subplots(figsize=(10, 6))
+    labels = (
+        data[["date_order", "date_label"]]
+        .drop_duplicates()
+        .sort_values("date_order")["date_label"]
+        .tolist()
+    )
+    for model in ("ridge", "rf", "hgb"):
+        subset = data[data["model"] == model].sort_values("date_order")
+        if subset.empty:
+            continue
+        ax.plot(
+            subset["date_order"],
+            subset["wf_r2"],
+            marker="o",
+            linewidth=2.2,
+            label=model.upper(),
+            color=COLORS[model],
+        )
+    ax.set_xticks(range(len(labels)))
+    ax.set_xticklabels(labels)
+    ax.set_ylabel(r"Walk-forward $R^2$")
+    ax.set_xlabel("Forecast issue date")
+    ax.set_title("Walk-forward accuracy across model families")
+    ax.grid(axis="y", alpha=0.25)
+    ax.legend(frameon=False)
+    return _save(fig, figure_dir / "fig_leadtime_model_curves", plt)
 
 
 def _fig_main_curve(results, figure_dir, plt, mticker) -> Path:

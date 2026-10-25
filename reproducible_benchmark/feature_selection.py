@@ -70,6 +70,11 @@ class SelectionConfig:
     random_state: int = RANDOM_SEED
 
 
+def selection_method(config: SelectionConfig) -> str:
+    """Return provenance that reflects the configured feature cap."""
+    return f"nested_rf_treeshap_top{config.max_features}_v1"
+
+
 def clean_candidate_features(data: pd.DataFrame, candidates: list[str] | tuple[str, ...]) -> list[str]:
     """Return valid candidate predictors after removing forbidden columns."""
     cleaned: list[str] = []
@@ -114,7 +119,7 @@ def select_features_train_only(
                 "rank": range(1, len(candidates) + 1),
                 "importance": np.nan,
                 "selected": True,
-                "selection_method": SELECTION_METHOD,
+                "selection_method": selection_method(cfg),
             }
         )
         return candidates, ranking
@@ -143,7 +148,7 @@ def select_features_train_only(
         }
     )
     ranking["selected"] = ranking["rank"] <= cfg.max_features
-    ranking["selection_method"] = SELECTION_METHOD
+    ranking["selection_method"] = selection_method(cfg)
     selected = ranking.loc[ranking["selected"], "feature"].tolist()
     return selected, ranking
 

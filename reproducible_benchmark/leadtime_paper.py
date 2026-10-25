@@ -18,12 +18,15 @@ from .feature_selection import SelectionConfig
 from .features import FORECAST_DATES, leadtime_features
 from .predictions import validate_oof_frame
 
+LEADTIME_MODELS = ("ridge", "rf", "hgb")
+
 
 def run_detailed_leadtime(
     data: pd.DataFrame,
     data_sha256: str = "unspecified",
+    models: tuple[str, ...] = LEADTIME_MODELS,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """Run six forecast dates × with/without NASS × three nested CV protocols."""
+    """Run dates × crop-report variants × models × nested CV protocols."""
     rows: list[dict] = []
     per_fold_rows: list[dict] = []
     selection_rows: list[dict] = []
@@ -35,13 +38,14 @@ def run_detailed_leadtime(
     except ImportError:  # keep runnable without tqdm
         tqdm = None
     combos = [
-        (date_order, forecast_date, variant, with_nass)
+        (date_order, forecast_date, variant, with_nass, model_name)
         for date_order, forecast_date in enumerate(FORECAST_DATES)
         for variant, with_nass in (("with_nass", True), ("no_nass", False))
+        for model_name in (models if with_nass else ("hgb",))
     ]
-    bar = tqdm(total=len(combos), desc="Lead-time (date×NASS)", unit="combo") if tqdm else None
+    bar = tqdm(total=len(combos), desc="Lead-time (date×variant×model)", unit="combo") if tqdm else None
 
-    for date_order, forecast_date, variant, with_nass in combos:
+    for date_order, forecast_date, variant, with_nass, model_name in combos:
         availability = {
             "issue_date_mmdd": f"{forecast_date.issue_month:02d}-{forecast_date.issue_day:02d}",
             "max_observation_month": forecast_date.max_month,
@@ -49,17 +53,19 @@ def run_detailed_leadtime(
         }
         candidates = leadtime_features(data, forecast_date, with_nass=with_nass)
         if bar is not None:
-            bar.set_postfix_str(f"{forecast_date.label} {variant} ({len(candidates)} cand)")
+            bar.set_postfix_str(
+                f"{forecast_date.label} {variant} {model_name} ({len(candidates)} cand)"
+            )
         else:
             print(
-                f"Lead time: {forecast_date.label} | {variant} | "
+                f"Lead time: {forecast_date.label} | {variant} | {model_name} | "
                 f"{len(candidates)} candidates | nested top {selection_config.max_features}"
             )
         result = evaluate_all_protocols_nested_selection(
             data,
             candidates,
             TARGET,
-            "hgb",
+            model_name,
             selection_config=selection_config,
             metadata={
                 "experiment": "leadtime",
@@ -75,6 +81,7 @@ def run_detailed_leadtime(
             "date_order": date_order,
             "lead_months": forecast_date.lead_months,
             "variant": variant,
+            "model": model_name,
             "n_candidates": len(candidates),
             "n_features": min(len(candidates), selection_config.max_features),
             "description": forecast_date.description,
@@ -88,6 +95,7 @@ def run_detailed_leadtime(
                         "date_label": forecast_date.label,
                         "date_order": date_order,
                         "variant": variant,
+                        "model": model_name,
                         "protocol": protocol,
                         "fold": fold["fold"],
                         "n": fold["n"],
@@ -97,7 +105,10 @@ def run_detailed_leadtime(
                         **availability,
                     }
                 )
-            selection_rows.extend(metrics.get("selection_rows", []))
+            selection_rows.extend(
+                {**item, "model": model_name}
+                for item in metrics.get("selection_rows", [])
+            )
             oof_rows.extend(metrics.get("predictions", []))
         rows.append(row)
         if bar is not None:
@@ -106,9 +117,9 @@ def run_detailed_leadtime(
     if bar is not None:
         bar.close()
 
-    results = pd.DataFrame(rows).sort_values(["date_order", "variant"])
+    results = pd.DataFrame(rows).sort_values(["model", "date_order", "variant"])
     per_fold = pd.DataFrame(per_fold_rows).sort_values(
-        ["date_order", "variant", "protocol", "fold"]
+        ["model", "date_order", "variant", "protocol", "fold"]
     )
     selection = pd.DataFrame(selection_rows)
     gap = build_nass_gap(results, selection)
@@ -123,7 +134,7 @@ def build_nass_gap(results: pd.DataFrame, selection: pd.DataFrame | None = None)
     no_nass = results[results["variant"] == "no_nass"]
     gap = with_nass.merge(
         no_nass,
-        on=["date_label", "date_order", "lead_months"],
+        on=["model", "date_label", "date_order", "lead_months"],
         suffixes=("_with", "_without"),
     )
     gap["loyo_delta_r2"] = gap["loyo_r2_with"] - gap["loyo_r2_without"]
@@ -131,7 +142,9 @@ def build_nass_gap(results: pd.DataFrame, selection: pd.DataFrame | None = None)
     gap["loyo_delta_rmse"] = gap["loyo_rmse_without"] - gap["loyo_rmse_with"]
     if selection is not None and not selection.empty:
         nass_counts = _selected_nass_counts(selection)
-        gap = gap.merge(nass_counts, on=["date_label", "date_order"], how="left")
+        gap = gap.merge(
+            nass_counts, on=["model", "date_label", "date_order"], how="left"
+        )
         gap["n_nass_feats"] = gap["n_nass_feats"].fillna(0.0)
     else:
         gap["n_nass_feats"] = gap["n_features_with"] - gap["n_features_without"]
@@ -144,12 +157,15 @@ def _selected_nass_counts(selection: pd.DataFrame) -> pd.DataFrame:
     selected = selected[selected["variant"] == "with_nass"]
     selected["is_nass"] = selected["feature"].str.startswith("nass_", na=False)
     per_fold = (
-        selected.groupby(["date_label", "date_order", "protocol", "fold"], dropna=False)["is_nass"]
+        selected.groupby(
+            ["model", "date_label", "date_order", "protocol", "fold"],
+            dropna=False,
+        )["is_nass"]
         .sum()
         .reset_index(name="n_nass_selected")
     )
     return (
-        per_fold.groupby(["date_label", "date_order"])["n_nass_selected"]
+        per_fold.groupby(["model", "date_label", "date_order"])["n_nass_selected"]
         .mean()
         .reset_index(name="n_nass_feats")
     )
@@ -184,7 +200,11 @@ def write_outputs(
 
 
 def build_latex_table(results: pd.DataFrame, gap: pd.DataFrame) -> str:
-    """Build a paper-ready LaTeX table for lead-time accuracy."""
+    """Build the paper's HGB lead-time table; other models remain in CSV."""
+    if "model" in results:
+        results = results[results["model"] == "hgb"]
+    if "model" in gap:
+        gap = gap[gap["model"] == "hgb"]
     with_nass = results[results["variant"] == "with_nass"].sort_values("date_order")
     no_nass = results[results["variant"] == "no_nass"].sort_values("date_order")
     best_order = with_nass.loc[with_nass["loyo_r2"].idxmax(), "date_order"]
@@ -219,7 +239,11 @@ def build_latex_table(results: pd.DataFrame, gap: pd.DataFrame) -> str:
 
 
 def print_key_numbers(results: pd.DataFrame, gap: pd.DataFrame) -> None:
-    """Print the lead-time headline numbers used in the paper narrative."""
+    """Print HGB headline numbers used in the paper narrative."""
+    if "model" in results:
+        results = results[results["model"] == "hgb"]
+    if "model" in gap:
+        gap = gap[gap["model"] == "hgb"]
     with_nass = results[results["variant"] == "with_nass"].set_index("date_order")
     gap_by_order = gap.set_index("date_order")
     print("\nKEY NUMBERS FOR PAPER — LEAD-TIME SECTION")

@@ -9,7 +9,11 @@ from sklearn.metrics import mean_squared_error, r2_score
 from sklearn.preprocessing import StandardScaler
 
 from .config import RANDOM_SEED, TARGET
-from .feature_selection import SELECTION_METHOD, SelectionConfig, select_features_train_only
+from .feature_selection import (
+    SelectionConfig,
+    select_features_train_only,
+    selection_method,
+)
 from .history import prepare_loyo_fold, rebuild_history_features
 from .models import build_model
 from .predictions import prediction_rows
@@ -295,7 +299,7 @@ def leave_one_year_out_nested_selection(
     predictions: list[dict] = []
     base_meta = {
         "experiment": "nested_cv",
-        "selection_method": SELECTION_METHOD,
+        "selection_method": selection_method(selection_config or SelectionConfig()),
         **(metadata or {}),
     }
 
@@ -373,7 +377,7 @@ def walk_forward_nested_selection(
     predictions: list[dict] = []
     base_meta = {
         "experiment": "nested_cv",
-        "selection_method": SELECTION_METHOD,
+        "selection_method": selection_method(selection_config or SelectionConfig()),
         **(metadata or {}),
     }
 
@@ -454,7 +458,7 @@ def leave_one_state_out_nested_selection(
     predictions: list[dict] = []
     base_meta = {
         "experiment": "nested_cv",
-        "selection_method": SELECTION_METHOD,
+        "selection_method": selection_method(selection_config or SelectionConfig()),
         **(metadata or {}),
     }
 

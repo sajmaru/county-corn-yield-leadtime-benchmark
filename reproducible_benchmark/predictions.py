@@ -104,6 +104,7 @@ def validate_oof_frame(data: pd.DataFrame) -> None:
             "experiment",
             "date_order",
             "variant",
+            "feature_cap",
             "model",
             "protocol",
             "FIPS",
