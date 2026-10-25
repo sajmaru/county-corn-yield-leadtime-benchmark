@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import tempfile
 import unittest
 from datetime import date
+from pathlib import Path
+
+import pandas as pd
 
 from data_pipeline.date_windows import calendar_year_week_ranges, month_window
 from data_pipeline.extended_monthly import compute_daily_heat_values, corn_mask_year
 from data_pipeline.gee_utils import modis_completed_within
+from data_pipeline.scripts.apply_corrected_gee_features import apply_corrected_features
 
 
 class _FakeDate:
@@ -113,6 +118,38 @@ class ExtractionRuleTests(unittest.TestCase):
         self.assertEqual(corn_mask_year(2008), 2008)
         self.assertEqual(corn_mask_year(2009), 2008)
         self.assertEqual(corn_mask_year(2025), 2024)
+
+    def test_corrected_matrix_preserves_unmatched_reporting_units(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir = root / "data"
+            data_dir.mkdir()
+            base = pd.DataFrame(
+                {
+                    "FIPS": ["17001", "17998"],
+                    "year": [2025, 2025],
+                    "yield_bu_acre": [200.0, 180.0],
+                    "precip_07": [1.0, 9.0],
+                    "ndwi_07": [0.1, 0.9],
+                }
+            )
+            wide = pd.DataFrame({"FIPS": ["17001"], "year": [2025], "precip_07": [2.0]})
+            veg = pd.DataFrame({"FIPS": ["17001"], "year": [2025], "ndwi_07": [0.2]})
+            base.to_csv(root / "base.csv", index=False)
+            wide.to_csv(data_dir / "wide_extended_features.csv", index=False)
+            veg.to_csv(data_dir / "gee_veg_indices.csv", index=False)
+
+            summary = apply_corrected_features(
+                root / "base.csv", root / "corrected.csv", data_dir
+            )
+            result = pd.read_csv(root / "corrected.csv", dtype={"FIPS": str})
+
+            self.assertEqual(result.columns.tolist(), base.columns.tolist())
+            self.assertEqual(result.loc[0, "precip_07"], 2.0)
+            self.assertEqual(result.loc[0, "ndwi_07"], 0.2)
+            self.assertEqual(result.loc[1, "precip_07"], 9.0)
+            self.assertEqual(result.loc[1, "ndwi_07"], 0.9)
+            self.assertEqual(summary["unmatched_rows_preserved"], 1)
 
 
 if __name__ == "__main__":

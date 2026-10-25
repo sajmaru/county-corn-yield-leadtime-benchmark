@@ -140,6 +140,8 @@ python -m data_pipeline.scripts.fetch_gee_veg_indices --dry-run
 python -m data_pipeline.scripts.fetch_polaris_soil --dry-run
 python -m data_pipeline.scripts.fetch_gee_weekly_weather --dry-run
 python -m data_pipeline.scripts.fetch_gee_monthly_features --dry-run
+python -m data_pipeline.scripts.apply_corrected_gee_features \
+  --base-matrix /path/to/archived/benchmark_matrix.csv
 python -m data_pipeline.scripts.fetch_irrigation_geography --dry-run
 python -m data_pipeline.scripts.build_benchmark_matrix --check-only
 python -m data_pipeline.scripts.write_data_dictionary
@@ -175,8 +177,11 @@ checkpoints that omitted each window's final day. For full runs, drop the
 `--dry-run` flag after credentials, dependencies, and `geo/` are available.
 
 The monthly GRIDMET/drought/MODIS and MOD09A1-derived indices must be regenerated
-before the revised benchmark is modeled. Weekly GRIDMET extraction is corrected
-too, but those columns remain outside the modeled tabular feature set.
+before the revised benchmark is modeled. `apply_corrected_gee_features.py` then
+replaces the overlapping columns in the archived matrix while preserving its
+row/column contract and unmatched NASS `*998` reporting units. Weekly GRIDMET
+extraction is corrected too, but those columns remain outside the modeled
+tabular feature set.
 
 ## Data products and provenance
 
