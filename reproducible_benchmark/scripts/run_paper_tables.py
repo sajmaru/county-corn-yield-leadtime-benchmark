@@ -9,10 +9,11 @@ from __future__ import annotations
 import pandas as pd
 from sklearn.metrics import r2_score
 
-from reproducible_benchmark.config import TABLE_DIR, TARGET, ensure_output_dirs
+from reproducible_benchmark.config import RANDOM_SEED, TABLE_DIR, TARGET, ensure_output_dirs
 from reproducible_benchmark.cv import metrics, prepare_xy
 from reproducible_benchmark.data import load_benchmark_matrix
 from reproducible_benchmark.feature_selection import (
+    SELECTION_METHOD,
     SelectionConfig,
     ablation_candidate_steps,
     end_of_season_candidate_features,
@@ -20,6 +21,8 @@ from reproducible_benchmark.feature_selection import (
 )
 from reproducible_benchmark.history import prepare_loyo_fold, rebuild_history_features
 from reproducible_benchmark.models import build_model
+from reproducible_benchmark.predictions import prediction_rows, validate_oof_frame
+from reproducible_benchmark.provenance import file_sha256
 
 MODEL_NAMES = ("ridge", "rf", "hgb")
 PROTOCOLS = ("loyo", "wf", "loso")
@@ -107,11 +110,13 @@ def evaluate_models_with_nested_selection(
     candidates: list[str],
     experiment: str,
     selection_config: SelectionConfig,
-) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    data_sha256: str = "unspecified",
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Evaluate Ridge, RF, and HGB using one nested selected set per fold."""
     predictions = {model: {protocol: {"true": [], "pred": []} for protocol in PROTOCOLS} for model in MODEL_NAMES}
     fold_rows: list[dict] = []
     selection_rows: list[dict] = []
+    oof_rows: list[dict] = []
 
     for protocol, fold, train, test in iter_protocol_folds(data, desc=experiment):
         selected, ranking = select_features_train_only(
@@ -139,6 +144,29 @@ def evaluate_models_with_nested_selection(
             y_test, pred = fit_predict(train, test, selected, model_name)
             predictions[model_name][protocol]["true"].extend(y_test)
             predictions[model_name][protocol]["pred"].extend(pred)
+            oof_rows.extend(
+                prediction_rows(
+                    test,
+                    pred,
+                    protocol=protocol,
+                    fold=fold,
+                    model=model_name,
+                    metadata={
+                        "experiment": experiment,
+                        "variant": "with_crop_reports",
+                        "data_sha256": data_sha256,
+                        "n_train": len(train),
+                        "n_test": len(test),
+                        "train_year_min": int(train["year"].min()),
+                        "train_year_max": int(train["year"].max()),
+                        "n_candidates": len(candidates),
+                        "n_selected": len(selected),
+                        "random_seed": RANDOM_SEED,
+                        "selection_method": SELECTION_METHOD,
+                        "history_semantics": "previous_observations_fold_safe_v1",
+                    },
+                )
+            )
             fold_rows.append(
                 {
                     "model": model_name,
@@ -166,7 +194,14 @@ def evaluate_models_with_nested_selection(
             row.update(flatten_result(protocol, result))
         table_rows.append(row)
 
-    return pd.DataFrame(table_rows), pd.DataFrame(fold_rows), pd.DataFrame(selection_rows)
+    oof = pd.DataFrame(oof_rows)
+    validate_oof_frame(oof)
+    return (
+        pd.DataFrame(table_rows),
+        pd.DataFrame(fold_rows),
+        pd.DataFrame(selection_rows),
+        oof,
+    )
 
 
 def run_ablation(data: pd.DataFrame, selection_config: SelectionConfig) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -261,8 +296,12 @@ def main() -> None:
     selection_config = SelectionConfig()
 
     candidates = end_of_season_candidate_features(data, with_nass=True)
-    model_df, folds_df, model_selection = evaluate_models_with_nested_selection(
-        data, candidates, "model_comparison", selection_config
+    model_df, folds_df, model_selection, model_oof = evaluate_models_with_nested_selection(
+        data,
+        candidates,
+        "model_comparison",
+        selection_config,
+        data_sha256=file_sha256(),
     )
     model_path = TABLE_DIR / "model_comparison_clean.csv"
     model_df.to_csv(model_path, index=False)
@@ -271,6 +310,9 @@ def main() -> None:
     selection_path = TABLE_DIR / "model_comparison_feature_selection.csv"
     model_selection.to_csv(selection_path, index=False)
     print(f"Wrote {selection_path}", flush=True)
+    oof_path = TABLE_DIR / "model_comparison_oof_predictions.csv"
+    model_oof.to_csv(oof_path, index=False)
+    print(f"Wrote {oof_path}", flush=True)
 
     ablation_df, ablation_selection = run_ablation(data, selection_config)
     ablation_path = TABLE_DIR / "feature_ablation_clean.csv"

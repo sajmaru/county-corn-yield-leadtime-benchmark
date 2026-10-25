@@ -8,10 +8,11 @@ from scipy.stats import pearsonr
 from sklearn.metrics import mean_squared_error, r2_score
 from sklearn.preprocessing import StandardScaler
 
-from .config import TARGET
-from .feature_selection import SelectionConfig, select_features_train_only
+from .config import RANDOM_SEED, TARGET
+from .feature_selection import SELECTION_METHOD, SelectionConfig, select_features_train_only
 from .history import prepare_loyo_fold, rebuild_history_features
 from .models import build_model
+from .predictions import prediction_rows
 
 
 def prepare_xy(
@@ -60,6 +61,30 @@ def metrics(y_true, y_pred) -> dict[str, float]:
     }
 
 
+def _prediction_metadata(
+    train: pd.DataFrame,
+    test: pd.DataFrame,
+    *,
+    n_candidates: int,
+    n_selected: int,
+    metadata: dict | None = None,
+) -> dict[str, object]:
+    """Return fold provenance attached to every OOF record."""
+    years = train["year"]
+    return {
+        "experiment": "unspecified",
+        **(metadata or {}),
+        "n_train": len(train),
+        "n_test": len(test),
+        "train_year_min": int(years.min()),
+        "train_year_max": int(years.max()),
+        "n_candidates": n_candidates,
+        "n_selected": n_selected,
+        "random_seed": RANDOM_SEED,
+        "history_semantics": "previous_observations_fold_safe_v1",
+    }
+
+
 def _fit_predict(train, test, features, target, model_name):
     x_train, y_train, x_test, y_test = prepare_xy(
         train, test, features, target=target, model_name=model_name
@@ -80,6 +105,7 @@ def leave_one_year_out(
     all_true: list[float] = []
     all_pred: list[float] = []
     fold_rows: list[dict] = []
+    predictions: list[dict] = []
 
     for year in sorted(data["year"].unique()):
         train, test = prepare_loyo_fold(data, int(year), target=target)
@@ -87,8 +113,26 @@ def leave_one_year_out(
         all_true.extend(y_test)
         all_pred.extend(pred)
         fold_rows.append({"fold": int(year), "n": len(y_test), "r2": r2_score(y_test, pred)})
+        predictions.extend(
+            prediction_rows(
+                test,
+                pred,
+                protocol="loyo",
+                fold=int(year),
+                model=model_name,
+                target=target,
+                metadata=_prediction_metadata(
+                    train,
+                    test,
+                    n_candidates=len(features),
+                    n_selected=len(features),
+                    metadata={"experiment": "fixed_feature_cv"},
+                ),
+            )
+        )
 
     result = metrics(all_true, all_pred)
+    result["predictions"] = predictions
     if return_folds:
         result["folds"] = fold_rows
     return result
@@ -108,6 +152,7 @@ def walk_forward(
     all_true: list[float] = []
     all_pred: list[float] = []
     fold_rows: list[dict] = []
+    predictions: list[dict] = []
 
     for i, year in enumerate(years):
         if i < min_train_years:
@@ -120,8 +165,26 @@ def walk_forward(
         all_true.extend(y_test)
         all_pred.extend(pred)
         fold_rows.append({"fold": int(year), "n": len(y_test), "r2": r2_score(y_test, pred)})
+        predictions.extend(
+            prediction_rows(
+                test,
+                pred,
+                protocol="wf",
+                fold=int(year),
+                model=model_name,
+                target=target,
+                metadata=_prediction_metadata(
+                    train,
+                    test,
+                    n_candidates=len(features),
+                    n_selected=len(features),
+                    metadata={"experiment": "fixed_feature_cv"},
+                ),
+            )
+        )
 
     result = metrics(all_true, all_pred)
+    result["predictions"] = predictions
     if return_folds:
         result["folds"] = fold_rows
     return result
@@ -139,6 +202,7 @@ def leave_one_state_out(
     all_true: list[float] = []
     all_pred: list[float] = []
     fold_rows: list[dict] = []
+    predictions: list[dict] = []
 
     for state in sorted(history_data["state_fips"].unique()):
         train = history_data[history_data["state_fips"] != state]
@@ -147,8 +211,26 @@ def leave_one_state_out(
         all_true.extend(y_test)
         all_pred.extend(pred)
         fold_rows.append({"fold": str(state), "n": len(y_test), "r2": r2_score(y_test, pred)})
+        predictions.extend(
+            prediction_rows(
+                test,
+                pred,
+                protocol="loso",
+                fold=str(state),
+                model=model_name,
+                target=target,
+                metadata=_prediction_metadata(
+                    train,
+                    test,
+                    n_candidates=len(features),
+                    n_selected=len(features),
+                    metadata={"experiment": "fixed_feature_cv"},
+                ),
+            )
+        )
 
     result = metrics(all_true, all_pred)
+    result["predictions"] = predictions
     if return_folds:
         result["folds"] = fold_rows
     return result
@@ -210,12 +292,34 @@ def leave_one_year_out_nested_selection(
     all_pred: list[float] = []
     fold_rows: list[dict] = []
     selection_rows: list[dict] = []
-    base_meta = metadata or {}
+    predictions: list[dict] = []
+    base_meta = {
+        "experiment": "nested_cv",
+        "selection_method": SELECTION_METHOD,
+        **(metadata or {}),
+    }
 
     for year in sorted(data["year"].unique()):
         train, test = prepare_loyo_fold(data, int(year), target=target)
         y_test, pred, selected, ranking = _fit_predict_with_selected(
             train, test, candidates, target, model_name, selection_config
+        )
+        predictions.extend(
+            prediction_rows(
+                test,
+                pred,
+                protocol="loyo",
+                fold=int(year),
+                model=model_name,
+                target=target,
+                metadata=_prediction_metadata(
+                    train,
+                    test,
+                    n_candidates=len(candidates),
+                    n_selected=len(selected),
+                    metadata=base_meta,
+                ),
+            )
         )
         all_true.extend(y_test)
         all_pred.extend(pred)
@@ -246,6 +350,7 @@ def leave_one_year_out_nested_selection(
     result = metrics(all_true, all_pred)
     result["folds"] = fold_rows
     result["selection_rows"] = selection_rows
+    result["predictions"] = predictions
     return result
 
 
@@ -265,7 +370,12 @@ def walk_forward_nested_selection(
     all_pred: list[float] = []
     fold_rows: list[dict] = []
     selection_rows: list[dict] = []
-    base_meta = metadata or {}
+    predictions: list[dict] = []
+    base_meta = {
+        "experiment": "nested_cv",
+        "selection_method": SELECTION_METHOD,
+        **(metadata or {}),
+    }
 
     for i, year in enumerate(years):
         if i < min_train_years:
@@ -276,6 +386,23 @@ def walk_forward_nested_selection(
             continue
         y_test, pred, selected, ranking = _fit_predict_with_selected(
             train, test, candidates, target, model_name, selection_config
+        )
+        predictions.extend(
+            prediction_rows(
+                test,
+                pred,
+                protocol="wf",
+                fold=int(year),
+                model=model_name,
+                target=target,
+                metadata=_prediction_metadata(
+                    train,
+                    test,
+                    n_candidates=len(candidates),
+                    n_selected=len(selected),
+                    metadata=base_meta,
+                ),
+            )
         )
         all_true.extend(y_test)
         all_pred.extend(pred)
@@ -306,6 +433,7 @@ def walk_forward_nested_selection(
     result = metrics(all_true, all_pred)
     result["folds"] = fold_rows
     result["selection_rows"] = selection_rows
+    result["predictions"] = predictions
     return result
 
 
@@ -323,13 +451,35 @@ def leave_one_state_out_nested_selection(
     all_pred: list[float] = []
     fold_rows: list[dict] = []
     selection_rows: list[dict] = []
-    base_meta = metadata or {}
+    predictions: list[dict] = []
+    base_meta = {
+        "experiment": "nested_cv",
+        "selection_method": SELECTION_METHOD,
+        **(metadata or {}),
+    }
 
     for state in sorted(history_data["state_fips"].unique()):
         train = history_data[history_data["state_fips"] != state]
         test = history_data[history_data["state_fips"] == state]
         y_test, pred, selected, ranking = _fit_predict_with_selected(
             train, test, candidates, target, model_name, selection_config
+        )
+        predictions.extend(
+            prediction_rows(
+                test,
+                pred,
+                protocol="loso",
+                fold=str(state),
+                model=model_name,
+                target=target,
+                metadata=_prediction_metadata(
+                    train,
+                    test,
+                    n_candidates=len(candidates),
+                    n_selected=len(selected),
+                    metadata=base_meta,
+                ),
+            )
         )
         all_true.extend(y_test)
         all_pred.extend(pred)
@@ -360,6 +510,7 @@ def leave_one_state_out_nested_selection(
     result = metrics(all_true, all_pred)
     result["folds"] = fold_rows
     result["selection_rows"] = selection_rows
+    result["predictions"] = predictions
     return result
 
 

@@ -7,12 +7,15 @@ import pandas as pd
 from reproducible_benchmark.config import TABLE_DIR, ensure_output_dirs
 from reproducible_benchmark.data import load_benchmark_matrix
 from reproducible_benchmark.leadtime_paper import build_nass_gap, run_detailed_leadtime
+from reproducible_benchmark.provenance import file_sha256
 
 
 def main() -> None:
     ensure_output_dirs()
     data = load_benchmark_matrix()
-    results, per_fold, gap, selection = run_detailed_leadtime(data)
+    results, per_fold, gap, selection, oof = run_detailed_leadtime(
+        data, data_sha256=file_sha256()
+    )
 
     compact = results.rename(columns={"date_label": "date"})
     compact_path = TABLE_DIR / "leadtime_clean.csv"
@@ -31,6 +34,10 @@ def main() -> None:
     selection_path = TABLE_DIR / "leadtime_feature_selection.csv"
     selection.to_csv(selection_path, index=False)
     print(f"Wrote {selection_path}")
+
+    oof_path = TABLE_DIR / "leadtime_oof_predictions.csv"
+    oof.to_csv(oof_path, index=False)
+    print(f"Wrote {oof_path}")
 
 
 if __name__ == "__main__":

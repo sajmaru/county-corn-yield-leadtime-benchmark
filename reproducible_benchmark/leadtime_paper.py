@@ -16,13 +16,18 @@ from .config import FIGURE_DIR, TABLE_DIR, TARGET
 from .cv import evaluate_all_protocols_nested_selection
 from .feature_selection import SelectionConfig
 from .features import FORECAST_DATES, leadtime_features
+from .predictions import validate_oof_frame
 
 
-def run_detailed_leadtime(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+def run_detailed_leadtime(
+    data: pd.DataFrame,
+    data_sha256: str = "unspecified",
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Run six forecast dates × with/without NASS × three nested CV protocols."""
     rows: list[dict] = []
     per_fold_rows: list[dict] = []
     selection_rows: list[dict] = []
+    oof_rows: list[dict] = []
     selection_config = SelectionConfig()
 
     try:
@@ -61,6 +66,7 @@ def run_detailed_leadtime(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFram
                 "date_label": forecast_date.label,
                 "date_order": date_order,
                 "variant": variant,
+                "data_sha256": data_sha256,
                 **availability,
             },
         )
@@ -92,6 +98,7 @@ def run_detailed_leadtime(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFram
                     }
                 )
             selection_rows.extend(metrics.get("selection_rows", []))
+            oof_rows.extend(metrics.get("predictions", []))
         rows.append(row)
         if bar is not None:
             bar.update(1)
@@ -105,7 +112,9 @@ def run_detailed_leadtime(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFram
     )
     selection = pd.DataFrame(selection_rows)
     gap = build_nass_gap(results, selection)
-    return results, per_fold, gap, selection
+    oof = pd.DataFrame(oof_rows)
+    validate_oof_frame(oof)
+    return results, per_fold, gap, selection, oof
 
 
 def build_nass_gap(results: pd.DataFrame, selection: pd.DataFrame | None = None) -> pd.DataFrame:
@@ -151,6 +160,7 @@ def write_outputs(
     per_fold: pd.DataFrame,
     gap: pd.DataFrame,
     selection: pd.DataFrame,
+    oof: pd.DataFrame,
     table_dir: Path = TABLE_DIR,
 ) -> dict[str, Path]:
     """Write detailed lead-time CSVs and LaTeX table."""
@@ -161,12 +171,15 @@ def write_outputs(
         "gap": table_dir / "leadtime_nass_gap.csv",
         "latex": table_dir / "leadtime_latex_table.tex",
         "selection": table_dir / "leadtime_feature_selection.csv",
+        "oof": table_dir / "leadtime_oof_predictions.csv",
     }
     results.to_csv(paths["main"], index=False)
     per_fold.to_csv(paths["per_fold"], index=False)
     gap.to_csv(paths["gap"], index=False)
     paths["latex"].write_text(build_latex_table(results, gap))
     selection.to_csv(paths["selection"], index=False)
+    validate_oof_frame(oof)
+    oof.to_csv(paths["oof"], index=False)
     return paths
 
 

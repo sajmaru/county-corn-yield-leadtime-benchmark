@@ -26,6 +26,7 @@ python -m reproducible_benchmark.scripts.run_significance_tests
 python -m reproducible_benchmark.scripts.write_results_latex
 python -m reproducible_benchmark.scripts.audit_no_leakage
 python -m reproducible_benchmark.scripts.write_availability_manifest
+python -m reproducible_benchmark.scripts.run_wf_baselines
 ```
 
 - `run_significance_tests.py` runs paired Wilcoxon/t-tests between
@@ -51,8 +52,23 @@ implying that short weekly stress windows were evaluated when they were not.
 
 `run_leadtime.py` is the compact clean reproduction path for lead-time tables.
 `run_leadtime_paper.py` is the full paper version migrated from the original
-`leadtime_analysis.py`; it writes the main lead-time table, NASS-gap table,
-per-fold results, LaTeX table, and five paper figures.
+`leadtime_analysis.py`; it writes the main lead-time table, crop-report gap
+table, per-fold results, row-level OOF predictions, LaTeX table, and five paper
+figures.
+
+## Row-level OOF predictions and historical baselines
+
+Every CV path returns canonical row-level records with FIPS, year, observed and
+predicted yield, residuals, protocol/fold, model, train-year bounds, feature
+counts, experiment, date, and variant metadata. Lead-time and model-comparison
+scripts persist these records as `leadtime_oof_predictions.csv` and
+`model_comparison_oof_predictions.csv`.
+
+`run_wf_baselines.py` evaluates previous observed yield, the previous-five-
+observation mean, and a past-only linear trend under walk-forward validation.
+All three use the same sample requiring five prior observations and write
+`wf_historical_baseline_oof.csv`. If model-comparison OOF predictions exist, the
+script also scores learned models on exactly those rows.
 
 ## Important methodological correction
 
