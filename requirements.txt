@@ -22,3 +22,7 @@ seaborn
 xgboost
 shap
 ipykernel
+
+# Optional temporal-model pilot (GRU/TCN comparison against the tabular
+# models). Only needed for run_temporal_pilot.py.
+torch
