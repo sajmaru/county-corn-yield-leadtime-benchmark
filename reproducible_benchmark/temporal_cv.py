@@ -27,6 +27,15 @@ VALIDATION_YEARS = 2
 MIN_FIT_YEARS = 2
 
 
+def _progress(iterable, desc: str):
+    """Wrap an iterable with a tqdm progress bar if tqdm is installed."""
+    try:
+        from tqdm import tqdm
+    except ImportError:
+        return iterable
+    return tqdm(iterable, desc=desc, unit="fold")
+
+
 def _select_device() -> torch.device:
     if torch.backends.mps.is_available():
         return torch.device("mps")
@@ -171,7 +180,7 @@ def walk_forward_temporal(
         **(metadata or {}),
     }
 
-    for index, year in enumerate(years):
+    for index, year in _progress(list(enumerate(years)), f"wf {model_name} {date.label}"):
         if index < min_train_years:
             continue
         train = history_data[history_data["year"] < year]
@@ -236,7 +245,7 @@ def leave_one_year_out_temporal(
         **(metadata or {}),
     }
 
-    for year in sorted(data["year"].unique()):
+    for year in _progress(sorted(data["year"].unique()), f"loyo {model_name} {date.label}"):
         train, test = prepare_loyo_fold(data, int(year), target=target)
         y_test, pred = fit_predict_temporal(train, test, split, model_name, config, target)
         predictions.extend(
@@ -293,7 +302,7 @@ def leave_one_state_out_temporal(
         **(metadata or {}),
     }
 
-    for state in sorted(history_data["state_fips"].unique()):
+    for state in _progress(sorted(history_data["state_fips"].unique()), f"loso {model_name} {date.label}"):
         train = history_data[history_data["state_fips"] != state]
         test = history_data[history_data["state_fips"] == state]
         y_test, pred = fit_predict_temporal(train, test, split, model_name, config, target)
