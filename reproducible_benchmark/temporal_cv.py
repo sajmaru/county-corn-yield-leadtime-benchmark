@@ -1,10 +1,11 @@
-"""Walk-forward evaluation loop for the GRU/TCN temporal pilot.
+"""LOYO/WF/LOSO evaluation loops for the GRU/TCN temporal pilot.
 
-Mirrors ``cv.walk_forward_nested_selection``'s fold structure and OOF output
-exactly (same years, same leakage-safe history rebuild, same ``metrics()``,
-same ``prediction_rows``/``validate_oof_frame`` schema) so GRU/TCN results are
-directly comparable to Ridge/RF/HGB. The only intentional difference is the
-absence of flat top-k feature selection, documented in ``temporal_data.py``.
+Mirrors ``cv.py``'s fold structure and OOF output exactly (same years/states,
+same leakage-safe history rebuild, same ``metrics()``, same
+``prediction_rows``/``validate_oof_frame`` schema) across all three protocols,
+so GRU/TCN results are directly comparable to Ridge/RF/HGB at every
+granularity. The only intentional difference is the absence of flat top-k
+feature selection, documented in ``temporal_data.py``.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from torch import nn
 from .config import TARGET
 from .cv import _prediction_metadata, metrics
 from .features import ForecastDate
-from .history import rebuild_history_features
+from .history import prepare_loyo_fold, rebuild_history_features
 from .predictions import prediction_rows
 from .temporal_data import TemporalSplit, build_temporal_split, to_tensors
 from .temporal_models import TemporalModelConfig, build_temporal_model
@@ -203,3 +204,138 @@ def walk_forward_temporal(
     result["folds"] = fold_rows
     result["predictions"] = predictions
     return result
+
+
+def leave_one_year_out_temporal(
+    data: pd.DataFrame,
+    date: ForecastDate,
+    model_name: str,
+    with_nass: bool = True,
+    config: TemporalModelConfig | None = None,
+    target: str = TARGET,
+    metadata: dict | None = None,
+) -> dict:
+    """LOYO evaluation of one temporal model at one forecast date.
+
+    Uses ``prepare_loyo_fold`` so the held-out year is masked from every later
+    training row's history, matching ``cv.leave_one_year_out_nested_selection``.
+    """
+    split = build_temporal_split(data, date, with_nass=with_nass)
+    if split.n_channels == 0:
+        raise ValueError(f"No clean monthly channels available for {date.label}")
+
+    all_true: list[float] = []
+    all_pred: list[float] = []
+    fold_rows: list[dict] = []
+    predictions: list[dict] = []
+    base_meta = {
+        "experiment": "temporal_pilot",
+        "selection_method": "full_candidate_pool_temporal_split_v1",
+        "n_temporal_channels": split.n_channels,
+        "n_static_features": split.n_static,
+        **(metadata or {}),
+    }
+
+    for year in sorted(data["year"].unique()):
+        train, test = prepare_loyo_fold(data, int(year), target=target)
+        y_test, pred = fit_predict_temporal(train, test, split, model_name, config, target)
+        predictions.extend(
+            prediction_rows(
+                test,
+                pred,
+                protocol="loyo",
+                fold=int(year),
+                model=model_name,
+                target=target,
+                metadata=_prediction_metadata(
+                    train,
+                    test,
+                    n_candidates=split.n_channels * split.max_month + split.n_static,
+                    n_selected=split.n_channels * split.max_month + split.n_static,
+                    metadata=base_meta,
+                ),
+            )
+        )
+        all_true.extend(y_test)
+        all_pred.extend(pred)
+        fold_rows.append({"fold": int(year), "n": len(y_test), "r2": metrics(y_test, pred)["r2"]})
+
+    result = metrics(all_true, all_pred)
+    result["folds"] = fold_rows
+    result["predictions"] = predictions
+    return result
+
+
+def leave_one_state_out_temporal(
+    data: pd.DataFrame,
+    date: ForecastDate,
+    model_name: str,
+    with_nass: bool = True,
+    config: TemporalModelConfig | None = None,
+    target: str = TARGET,
+    metadata: dict | None = None,
+) -> dict:
+    """LOSO evaluation of one temporal model at one forecast date."""
+    split = build_temporal_split(data, date, with_nass=with_nass)
+    if split.n_channels == 0:
+        raise ValueError(f"No clean monthly channels available for {date.label}")
+
+    history_data = rebuild_history_features(data, target=target)
+    all_true: list[float] = []
+    all_pred: list[float] = []
+    fold_rows: list[dict] = []
+    predictions: list[dict] = []
+    base_meta = {
+        "experiment": "temporal_pilot",
+        "selection_method": "full_candidate_pool_temporal_split_v1",
+        "n_temporal_channels": split.n_channels,
+        "n_static_features": split.n_static,
+        **(metadata or {}),
+    }
+
+    for state in sorted(history_data["state_fips"].unique()):
+        train = history_data[history_data["state_fips"] != state]
+        test = history_data[history_data["state_fips"] == state]
+        y_test, pred = fit_predict_temporal(train, test, split, model_name, config, target)
+        predictions.extend(
+            prediction_rows(
+                test,
+                pred,
+                protocol="loso",
+                fold=str(state),
+                model=model_name,
+                target=target,
+                metadata=_prediction_metadata(
+                    train,
+                    test,
+                    n_candidates=split.n_channels * split.max_month + split.n_static,
+                    n_selected=split.n_channels * split.max_month + split.n_static,
+                    metadata=base_meta,
+                ),
+            )
+        )
+        all_true.extend(y_test)
+        all_pred.extend(pred)
+        fold_rows.append({"fold": str(state), "n": len(y_test), "r2": metrics(y_test, pred)["r2"]})
+
+    result = metrics(all_true, all_pred)
+    result["folds"] = fold_rows
+    result["predictions"] = predictions
+    return result
+
+
+def evaluate_all_protocols_temporal(
+    data: pd.DataFrame,
+    date: ForecastDate,
+    model_name: str,
+    with_nass: bool = True,
+    config: TemporalModelConfig | None = None,
+    target: str = TARGET,
+    metadata: dict | None = None,
+) -> dict[str, dict]:
+    """Run LOYO, Walk-Forward, and LOSO for one temporal model at one date."""
+    return {
+        "loyo": leave_one_year_out_temporal(data, date, model_name, with_nass, config, target, metadata),
+        "wf": walk_forward_temporal(data, date, model_name, with_nass, config=config, target=target, metadata=metadata),
+        "loso": leave_one_state_out_temporal(data, date, model_name, with_nass, config, target, metadata),
+    }

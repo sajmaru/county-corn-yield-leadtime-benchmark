@@ -10,7 +10,13 @@ import pandas as pd
 from reproducible_benchmark.config import TARGET
 from reproducible_benchmark.features import FORECAST_DATES
 from reproducible_benchmark.predictions import validate_oof_frame
-from reproducible_benchmark.temporal_cv import fit_predict_temporal, walk_forward_temporal
+from reproducible_benchmark.temporal_cv import (
+    evaluate_all_protocols_temporal,
+    fit_predict_temporal,
+    leave_one_state_out_temporal,
+    leave_one_year_out_temporal,
+    walk_forward_temporal,
+)
 from reproducible_benchmark.temporal_data import build_temporal_split, to_tensors
 from reproducible_benchmark.temporal_models import TemporalModelConfig, build_temporal_model
 
@@ -147,6 +153,49 @@ class TemporalWalkForwardTests(unittest.TestCase):
         sparse = sparse.drop(columns=[c for c in sparse.columns if c.startswith("tmax_")])
         with self.assertRaises(ValueError):
             walk_forward_temporal(sparse, self.date, "gru", with_nass=False, config=FAST_CONFIG)
+
+    def test_leave_one_year_out_temporal_covers_every_year(self) -> None:
+        result = leave_one_year_out_temporal(
+            self.data,
+            self.date,
+            "gru",
+            with_nass=False,
+            config=FAST_CONFIG,
+            metadata={"variant": "with_nass", "date_label": self.date.label, "date_order": 2},
+        )
+        oof = pd.DataFrame(result["predictions"])
+        validate_oof_frame(oof)
+        self.assertEqual(sorted(oof["year"].unique()), list(range(2000, 2010)))
+        self.assertEqual(set(oof["protocol"]), {"loyo"})
+
+    def test_leave_one_state_out_temporal_covers_every_state(self) -> None:
+        result = leave_one_state_out_temporal(
+            self.data,
+            self.date,
+            "gru",
+            with_nass=False,
+            config=FAST_CONFIG,
+            metadata={"variant": "with_nass", "date_label": self.date.label, "date_order": 2},
+        )
+        oof = pd.DataFrame(result["predictions"])
+        validate_oof_frame(oof)
+        self.assertEqual(set(oof["protocol"]), {"loso"})
+        self.assertEqual(set(oof["fold"]), {"17", "19", "29"})
+
+    def test_evaluate_all_protocols_temporal_returns_three_protocols(self) -> None:
+        results = evaluate_all_protocols_temporal(
+            self.data,
+            self.date,
+            "tcn",
+            with_nass=False,
+            config=FAST_CONFIG,
+            metadata={"variant": "with_nass", "date_label": self.date.label, "date_order": 2},
+        )
+        self.assertEqual(set(results.keys()), {"loyo", "wf", "loso"})
+        for protocol, result in results.items():
+            oof = pd.DataFrame(result["predictions"])
+            validate_oof_frame(oof)
+            self.assertEqual(set(oof["protocol"]), {protocol})
 
 
 if __name__ == "__main__":
