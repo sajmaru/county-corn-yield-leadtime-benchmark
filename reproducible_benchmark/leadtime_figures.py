@@ -88,8 +88,8 @@ def _fig_model_curves(results, figure_dir, plt) -> Path:
 def _fig_main_curve(results, figure_dir, plt, mticker) -> Path:
     with_nass, no_nass, labels, labels_multi, x = _series(results)
     fig, ax = plt.subplots(figsize=(10, 6))
-    ax.plot(x, with_nass["loyo_r2"], "o-", color=COLORS["with_nass"], lw=2.5, ms=10, label="With NASS")
-    ax.plot(x, no_nass["loyo_r2"], "s--", color=COLORS["without_nass"], lw=2, ms=9, label="Without NASS")
+    ax.plot(x, with_nass["loyo_r2"], "o-", color=COLORS["with_nass"], lw=2.5, ms=10, label="With NASS crop reports")
+    ax.plot(x, no_nass["loyo_r2"], "s--", color=COLORS["without_nass"], lw=2, ms=9, label="Without NASS crop reports")
     for i, value in enumerate(with_nass["loyo_r2"]):
         ax.annotate(f"{value:.3f}", (i, value), textcoords="offset points", xytext=(0, 14 if i % 2 == 0 else -20), ha="center", fontsize=10, fontweight="bold", color=COLORS["with_nass"])
     ax.fill_between(x, no_nass["loyo_r2"], with_nass["loyo_r2"], alpha=0.12, color=COLORS["nass_gap"], label="NASS information gain")
@@ -155,8 +155,8 @@ def _fig_nass_gap(results, gap, figure_dir, plt) -> Path:
     ax1.set_ylim(min(-0.35, float(delta_pp.min()) - 0.25), float(delta_pp.max()) + 0.35)
     ax1.grid(axis="y", alpha=0.3)
 
-    ax2.plot(x, with_nass["loyo_r2"] * 100, "o-", color=COLORS["with_nass"], lw=2.5, ms=9, label="With NASS")
-    ax2.plot(x, no_nass["loyo_r2"] * 100, "s--", color=COLORS["without_nass"], lw=2, ms=8, label="Without NASS")
+    ax2.plot(x, with_nass["loyo_r2"] * 100, "o-", color=COLORS["with_nass"], lw=2.5, ms=9, label="With NASS crop reports")
+    ax2.plot(x, no_nass["loyo_r2"] * 100, "s--", color=COLORS["without_nass"], lw=2, ms=8, label="Without NASS crop reports")
     ax2.fill_between(x, no_nass["loyo_r2"] * 100, with_nass["loyo_r2"] * 100, alpha=0.15, color=COLORS["nass_gap"])
     ax2.set_xticks(x)
     ax2.set_xticklabels(labels_multi, fontsize=9)
@@ -217,8 +217,8 @@ def _fig_rmse_curve(results, figure_dir, plt) -> Path:
 
 
 def _plot_metric(ax, x, with_nass, no_nass, column, ylabel, title):
-    ax.plot(x, with_nass[column], "o-", color=COLORS["with_nass"], lw=2.5, ms=9, label="With NASS")
-    ax.plot(x, no_nass[column], "s--", color=COLORS["without_nass"], lw=2, ms=8, label="Without NASS")
+    ax.plot(x, with_nass[column], "o-", color=COLORS["with_nass"], lw=2.5, ms=9, label="With NASS crop reports")
+    ax.plot(x, no_nass[column], "s--", color=COLORS["without_nass"], lw=2, ms=8, label="Without NASS crop reports")
     for i, value in enumerate(with_nass[column]):
         suffix = "%" if "rrmse" in column else ""
         ax.annotate(f"{value:.1f}{suffix}", (i, value), textcoords="offset points", xytext=(0, 10), ha="center", fontsize=9, color=COLORS["with_nass"])

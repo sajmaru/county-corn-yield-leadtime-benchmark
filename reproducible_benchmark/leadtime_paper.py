@@ -218,7 +218,7 @@ def build_latex_table(results: pd.DataFrame, gap: pd.DataFrame) -> str:
         r"\label{tab:leadtime}",
         r"\begin{tabular}{l r cccc cc c}",
         r"\toprule",
-        r"Forecast date & Lead & \multicolumn{4}{c}{With NASS} & \multicolumn{2}{c}{Without NASS} & $\Delta R^2_\mathrm{NASS}$ \\",
+        r"Forecast date & Lead & \multicolumn{4}{c}{With NASS crop reports} & \multicolumn{2}{c}{Without NASS crop reports} & $\Delta R^2_\mathrm{NASS}$ \\",
         r"\cmidrule(lr){3-6} \cmidrule(lr){7-8}",
         r"& (mo) & $n_\mathrm{feat}$ & LOYO $R^2$ & WF $R^2$ & LOSO $R^2$ & LOYO $R^2$ & WF $R^2$ & (LOYO) \\",
         r"\midrule",
