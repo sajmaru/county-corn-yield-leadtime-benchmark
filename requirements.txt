@@ -4,6 +4,7 @@
 #   run_leadtime / run_leadtime_paper
 numpy
 pandas
+pyarrow
 scipy
 scikit-learn
 matplotlib

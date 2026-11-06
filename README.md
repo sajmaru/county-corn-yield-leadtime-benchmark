@@ -112,9 +112,11 @@ sha256sum benchmark_matrix.csv    # compare against MANIFEST.txt
 ```
 
 > **Note on scope.** The released matrix (22,797 rows × 594 columns, 2000–2025)
-> matches the paper's analysis sample exactly: one row per county-year with a
-> reported corn yield (22,797 county-years across 1,009 reporting units). The
-> loader in `reproducible_benchmark/data.py` reads it directly; no extra row
+> matches the paper's final analysis sample exactly: one row per county-year
+> with a reported corn yield (22,797 county-years across 1,009 reporting units).
+> Its canonical CSV SHA-256 is
+> `b36fcd768f4c4753f3b50faffb526b2ef13333c2ba37392a9337f4a99d8e5ab1`.
+> The loader in `reproducible_benchmark/data.py` reads it directly; no extra row
 > filtering is required.
 
 ---
@@ -129,6 +131,9 @@ python -m reproducible_benchmark.scripts.run_paper_tables       # model comparis
 python -m reproducible_benchmark.scripts.run_leadtime           # compact lead-time tables
 python -m reproducible_benchmark.scripts.run_leadtime_paper     # full lead-time tables + figures
 python -m reproducible_benchmark.scripts.run_significance_tests # paired Wilcoxon/t-test model comparisons
+python -m reproducible_benchmark.scripts.run_temporal_pilot     # GRU/TCN versus HGB comparison
+python -m reproducible_benchmark.scripts.run_wf_baselines       # historical walk-forward baselines
+python -m reproducible_benchmark.scripts.run_feature_cap_sensitivity # nested feature-cap sensitivity
 python -m reproducible_benchmark.scripts.write_results_latex    # paste-ready LaTeX table snippets
 python -m reproducible_benchmark.scripts.audit_no_leakage       # verify no forbidden/future feature was ever selected
 ```
@@ -206,6 +211,12 @@ matrix — only for the from-scratch pipeline rebuild.
   kept for diagnostics only and are **not** used as predictors.
 - **Evaluation:** leave-one-year-out, walk-forward, and leave-one-state-out
   cross-validation, shared across all experiments.
+- **Models:** Ridge, Random Forest, and HistGradientBoosting are the tabular
+  benchmark models. GRU and temporal convolutional network models are evaluated
+  separately using the same information available at each issue date.
+- **Reproducibility:** the canonical run records matrix hashes in its output
+  artifacts and provides prediction records, uncertainty intervals, historical
+  baselines, and feature-cap sensitivity results.
 
 ---
 
