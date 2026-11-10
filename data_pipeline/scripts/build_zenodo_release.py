@@ -159,7 +159,7 @@ Please cite the data archive, the code, and the paper.
 
 > **Data:** Maru, S., Kotecha, R., & Maniar, P. (2026). *County-Level US Corn
 > Yield Lead-Time Forecasting Benchmark (Corn Belt, 2000–2025)* [Dataset].
-> Zenodo. https://doi.org/10.5281/zenodo.22133245
+> Zenodo. https://doi.org/10.5281/zenodo.24117954
 >
 > **Code:** Maru, S., Kotecha, R., & Maniar, P. (2026). *County-Level US Corn
 > Yield Lead-Time Forecasting: Framework, Experiments, and Reproducible

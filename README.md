@@ -62,7 +62,7 @@ data pipeline.
 The assembled county-year modeling matrix is published as an archived data
 release on Zenodo under a CC BY 4.0 license:
 
-> **Dataset DOI:** https://doi.org/10.5281/zenodo.22133245
+> **Dataset DOI:** https://doi.org/10.5281/zenodo.24117954
 
 ### 1. Download
 
@@ -239,7 +239,7 @@ assembled modeling matrix, cite the dataset separately.
 }
 ```
 
-**Dataset:** https://doi.org/10.5281/zenodo.22133245
+**Dataset:** https://doi.org/10.5281/zenodo.24117954
 
 ```bibtex
 @misc{cornbenchmark_data_2026,
@@ -247,8 +247,8 @@ assembled modeling matrix, cite the dataset separately.
   title     = {{County-Level US Corn Yield Lead-Time Forecasting Benchmark (Corn Belt, 2000--2025)}},
   year      = {2026},
   publisher = {Zenodo},
-  doi       = {10.5281/zenodo.22133245},
-  url       = {https://doi.org/10.5281/zenodo.22133245},
+  doi       = {10.5281/zenodo.24117954},
+  url       = {https://doi.org/10.5281/zenodo.24117954},
   note      = {Data set}
 }
 ```
