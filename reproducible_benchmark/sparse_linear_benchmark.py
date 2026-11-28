@@ -29,18 +29,20 @@ from pathlib import Path
 import pandas as pd
 from threadpoolctl import threadpool_limits
 
-from .config import TABLE_DIR, TARGET
+from .config import STATE_NAMES, TABLE_DIR, TARGET, YEAR_MAX, YEAR_MIN
 from .cv import evaluate_all_protocols_nested_selection
 from .data import load_benchmark_matrix
 from .feature_selection import SelectionConfig, end_of_season_candidate_features
 from .features import FORECAST_DATES
 from .leadtime_paper import flatten_metrics, run_detailed_leadtime
 from .predictions import validate_oof_frame
-from .sparse_linear import SPARSE_MODELS
+from .sparse_linear import SPARSE_MODELS, set_progress_file
 
 SPARSE_TABLE_DIR = TABLE_DIR / "sparse_linear"
+JOB_CACHE_DIR = SPARSE_TABLE_DIR / "jobs"
 EXPERIMENTS = ("leadtime", "model_comparison")
 FRAMES = ("results", "per_fold", "selection", "oof")
+WF_MIN_TRAIN_YEARS = 5
 
 
 @dataclass(frozen=True)
@@ -110,13 +112,49 @@ def run_job_cached(job: Job, data_sha256: str, cache_dir: Path) -> dict[str, pd.
         if cached.get("data_sha256") == data_sha256:
             return cached["frames"]
     started = time.time()
-    frames = run_job(job, data_sha256)
     cache_dir.mkdir(parents=True, exist_ok=True)
+    progress = cache_dir / f"{job.slug}.progress"
+    progress.write_text("")
+    set_progress_file(progress)
+    try:
+        frames = run_job(job, data_sha256)
+    finally:
+        set_progress_file(None)
     pd.to_pickle(
         {"data_sha256": data_sha256, "seconds": time.time() - started, "frames": frames},
         path,
     )
     return frames
+
+
+def folds_per_cell() -> int:
+    """Outer folds in one cell: LOYO years + walk-forward years + LOSO states."""
+    n_years = YEAR_MAX - YEAR_MIN + 1
+    return n_years + (n_years - WF_MIN_TRAIN_YEARS) + len(STATE_NAMES)
+
+
+def progress_snapshot(jobs: Iterable[Job], cache_dir: Path = JOB_CACHE_DIR) -> pd.DataFrame:
+    """Return completed outer folds and status for every job."""
+    expected = folds_per_cell()
+    rows = []
+    for job in jobs:
+        progress = cache_dir / f"{job.slug}.progress"
+        if (cache_dir / f"{job.slug}.pkl").exists():
+            done, status = expected, "done"
+        elif progress.exists():
+            done, status = len(progress.read_text().splitlines()), "running"
+        else:
+            done, status = 0, "queued"
+        rows.append(
+            {
+                "job": job.slug,
+                "model": job.model,
+                "done": done,
+                "expected": expected,
+                "status": status,
+            }
+        )
+    return pd.DataFrame(rows)
 
 
 def combine(job_frames: Iterable[dict[str, pd.DataFrame]]) -> dict[str, pd.DataFrame]:

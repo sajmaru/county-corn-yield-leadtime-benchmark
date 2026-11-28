@@ -8,6 +8,9 @@ Examples::
 
 Finished cells are cached under ``outputs/tables/sparse_linear/jobs`` and reused
 only when the input-matrix SHA-256 matches. Pass ``--no-resume`` to recompute.
+Watch live fold-level progress from another terminal with::
+
+    python -m reproducible_benchmark.scripts.watch_sparse_linear
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ from reproducible_benchmark.provenance import file_sha256
 from reproducible_benchmark.sparse_linear import SPARSE_MODELS
 from reproducible_benchmark.sparse_linear_benchmark import (
     EXPERIMENTS,
-    SPARSE_TABLE_DIR,
+    JOB_CACHE_DIR,
     build_jobs,
     combine,
     run_job_cached,
@@ -58,7 +61,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     ensure_output_dirs()
-    cache_dir = SPARSE_TABLE_DIR / "jobs"
+    cache_dir = JOB_CACHE_DIR
     if args.no_resume and cache_dir.exists():
         shutil.rmtree(cache_dir)
 

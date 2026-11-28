@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import unittest
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -17,7 +19,11 @@ from reproducible_benchmark.cv import (
 from reproducible_benchmark.history import rebuild_history_features
 from reproducible_benchmark.inner_cv import inner_splits
 from reproducible_benchmark.predictions import validate_oof_frame
-from reproducible_benchmark.sparse_linear import ScadConfig, fit_predict_sparse
+from reproducible_benchmark.sparse_linear import (
+    ScadConfig,
+    fit_predict_sparse,
+    set_progress_file,
+)
 
 SIGNAL = ("x0", "x1", "x2")
 FEATURES = [f"x{k}" for k in range(8)]
@@ -132,6 +138,19 @@ class SparseTuningTests(unittest.TestCase):
         test = self.test.assign(constant=1.0)
         _, pred, _ = fit_predict_sparse(train, test, FEATURES + ["constant"], TARGET, "l0", "wf")
         self.assertTrue(np.isfinite(pred).all())
+
+    def test_progress_ledger_records_one_line_per_tuned_fold(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = Path(tmp) / "cell.progress"
+            set_progress_file(ledger)
+            try:
+                fit_predict_sparse(self.train, self.test, FEATURES, TARGET, "l0", "wf")
+            finally:
+                set_progress_file(None)
+            entries = [json.loads(line) for line in ledger.read_text().splitlines()]
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["fold"], "2011")
+        self.assertEqual(entries[0]["model"], "l0")
 
 
 class NestedPipelineTests(unittest.TestCase):

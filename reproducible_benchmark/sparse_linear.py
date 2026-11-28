@@ -23,7 +23,9 @@ Search spaces:
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -36,6 +38,16 @@ from .scad import lambda_grid, scad_path
 
 SPARSE_MODELS = ("l0", "scad")
 CONSTANT_TOL = 1e-12
+
+# Optional per-process ledger: one JSON line per tuned outer fold. The
+# benchmark runner sets it so long runs can be monitored and timed.
+_progress_file: Path | None = None
+
+
+def set_progress_file(path: Path | None) -> None:
+    """Append one JSON line per tuned outer fold to ``path`` (``None`` disables)."""
+    global _progress_file
+    _progress_file = path
 
 
 @dataclass(frozen=True)
@@ -167,6 +179,7 @@ def fit_predict_sparse(
     config: L0Config | ScadConfig | None = None,
 ) -> tuple[np.ndarray, np.ndarray, dict[str, object]]:
     """Tune on inner splits of ``train``, refit on ``train``, and predict ``test``."""
+    started = time.time()
     search = build_search(model_name, config)
     outer = _prepare(train, test, features, target, model_name)
     splits = [
@@ -199,7 +212,17 @@ def fit_predict_sparse(
         "tuning_n_nonzero": int(final.n_nonzero[best]),
         "tuning_nonconverged_fits": int(nonconverged),
     }
+    _record_progress(model_name, protocol, test, time.time() - started)
     return outer.y_eval, final.predictions[:, best], info
+
+
+def _record_progress(model_name: str, protocol: str, test: pd.DataFrame, seconds: float) -> None:
+    if _progress_file is None:
+        return
+    fold = test["state_fips"].iloc[0] if protocol == "loso" else int(test["year"].iloc[0])
+    entry = {"model": model_name, "protocol": protocol, "fold": str(fold), "seconds": seconds}
+    with _progress_file.open("a") as stream:
+        stream.write(json.dumps(entry) + "\n")
 
 
 def _prepare(
