@@ -120,8 +120,9 @@ to Ridge; only the estimator differs. Results are written to
 Finished cells are cached under `outputs/tables/sparse_linear/jobs/` and reused
 only for the same input-matrix SHA-256. Use `--no-resume` to recompute, and
 `--models`, `--experiments`, `--dates`, or `--n-jobs` to run a subset. Each
-running cell appends one JSON line per tuned outer fold to
-`jobs/<cell>.folds/` (one pickle per finished outer fold; restarts resume per fold). Watch overall progress live
+finished outer fold is cached in `jobs/<cell>.folds/`, so restarts resume per
+fold; `--fold-workers N` spreads unfinished folds over N processes. Watch overall
+progress live
 from a second terminal:
 
 ```bash
