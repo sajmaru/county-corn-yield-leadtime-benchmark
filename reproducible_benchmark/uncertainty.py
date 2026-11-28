@@ -146,6 +146,40 @@ def adjacent_date_effects(
     return pd.DataFrame(rows)
 
 
+def paired_model_difference(
+    reference: pd.DataFrame,
+    challenger: pd.DataFrame,
+    *,
+    n_boot: int = 2000,
+    seed: int = 42,
+) -> dict[str, float]:
+    """Pooled challenger-minus-reference metrics with year-cluster 95% intervals.
+
+    Both frames must hold identical (FIPS, year) rows with identical targets.
+    Reuses the adjacent-date paired bootstrap: "early" is the reference and
+    "late" the challenger, so positive R2 / negative RMSE favor the challenger.
+    """
+    columns = ["FIPS", "year", "observed", "predicted"]
+    paired = reference[columns].merge(
+        challenger[columns],
+        on=["FIPS", "year"],
+        how="inner",
+        suffixes=("_early", "_late"),
+        validate="one_to_one",
+    )
+    if not len(paired) == len(reference) == len(challenger):
+        raise ValueError("Reference and challenger do not contain identical OOF rows")
+    if not np.allclose(paired["observed_early"], paired["observed_late"]):
+        raise ValueError("Reference and challenger have different observed targets")
+    estimates, draws, n_clusters = _paired_date_draws(paired, n_boot=n_boot, seed=seed)
+    row: dict[str, float] = {"n_matched": len(paired), "n_year_clusters": n_clusters}
+    for metric in CORE_METRICS:
+        row[f"pooled_delta_{metric}"] = estimates[metric]
+        row[f"pooled_delta_{metric}_ci_low"] = float(np.quantile(draws[metric], 0.025))
+        row[f"pooled_delta_{metric}_ci_high"] = float(np.quantile(draws[metric], 0.975))
+    return row
+
+
 def _bootstrap_metric_draws(
     data: pd.DataFrame,
     *,

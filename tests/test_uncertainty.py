@@ -7,9 +7,11 @@ import unittest
 import pandas as pd
 from pandas.testing import assert_frame_equal
 
+from reproducible_benchmark.scripts.run_sparse_significance import holm
 from reproducible_benchmark.uncertainty import (
     adjacent_date_effects,
     cluster_bootstrap_intervals,
+    paired_model_difference,
 )
 
 
@@ -105,6 +107,21 @@ class UncertaintyTests(unittest.TestCase):
             cluster_bootstrap_intervals(
                 one_year, group_columns=["model"], n_boot=20
             )
+
+    def test_paired_model_difference_favors_better_challenger(self) -> None:
+        reference = self.oof[self.oof["date_label"] == "Jul 1"]  # error 10
+        challenger = self.oof[self.oof["date_label"] == "Aug 1"]  # error 0
+        row = paired_model_difference(reference, challenger, n_boot=100, seed=3)
+        self.assertEqual(row["n_matched"], 6)
+        self.assertAlmostEqual(row["pooled_delta_rmse"], -10.0)
+        self.assertLess(row["pooled_delta_rmse_ci_high"], 0)
+        self.assertGreater(row["pooled_delta_r2"], 0)
+        with self.assertRaisesRegex(ValueError, "identical OOF rows"):
+            paired_model_difference(reference, challenger.iloc[1:], n_boot=20)
+
+    def test_holm_matches_hand_computation(self) -> None:
+        adjusted = holm(pd.Series([0.01, 0.04, 0.03, 0.5]))
+        self.assertEqual(adjusted.round(4).tolist(), [0.04, 0.09, 0.09, 0.5])
 
 
 if __name__ == "__main__":
