@@ -43,7 +43,13 @@ def main() -> None:
     jobs = build_jobs(args.models, args.experiments, args.dates)
     snapshot = progress_snapshot(jobs)
     total = int(snapshot["expected"].sum())
-    bar = tqdm(total=total, desc="Sparse linear folds", unit="fold", dynamic_ncols=True)
+    bar = tqdm(
+        total=total,
+        initial=int(snapshot["done"].sum()),
+        desc="Sparse linear folds",
+        unit="fold",
+        dynamic_ncols=True,
+    )
     while True:
         snapshot = progress_snapshot(jobs)
         bar.update(int(snapshot["done"].sum()) - bar.n)

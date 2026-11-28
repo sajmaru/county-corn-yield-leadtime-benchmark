@@ -7,7 +7,9 @@ Examples::
     python -m reproducible_benchmark.scripts.run_sparse_linear --experiments model_comparison
 
 Finished cells are cached under ``outputs/tables/sparse_linear/jobs`` and reused
-only when the input-matrix SHA-256 matches. Pass ``--no-resume`` to recompute.
+only when the input-matrix SHA-256 matches; finished outer folds are cached in
+``jobs/<cell>.folds`` so restarts resume per fold. ``--fold-workers N`` spreads
+the unfinished folds over N processes. Pass ``--no-resume`` to recompute.
 Watch live fold-level progress from another terminal with::
 
     python -m reproducible_benchmark.scripts.watch_sparse_linear
@@ -55,7 +57,28 @@ def parse_args() -> argparse.Namespace:
         help="Parallel benchmark cells (default: CPU count minus one).",
     )
     parser.add_argument("--no-resume", action="store_true", help="Ignore cached cells.")
+    parser.add_argument(
+        "--fold-workers",
+        type=int,
+        default=0,
+        help="Share unfinished folds across this many processes before assembling cells.",
+    )
     return parser.parse_args()
+
+
+def fill_fold_cache(jobs, data_sha256: str, n_workers: int) -> None:
+    """Compute every unfinished outer fold with ``n_workers`` processes."""
+    for lock in JOB_CACHE_DIR.glob("*.folds/*.lock"):
+        lock.unlink()  # stale claims from an interrupted run
+    print(f"Filling fold cache with {n_workers} workers", flush=True)
+    Parallel(n_jobs=n_workers)(
+        delayed(_claim_worker)(jobs, data_sha256) for _ in range(n_workers)
+    )
+
+
+def _claim_worker(jobs, data_sha256: str) -> None:
+    for job in jobs:
+        run_job_cached(job, data_sha256, JOB_CACHE_DIR, claim=True)
 
 
 def main() -> None:
@@ -68,6 +91,8 @@ def main() -> None:
     data_sha256 = file_sha256()
     jobs = build_jobs(args.models, args.experiments, args.dates)
     print(f"Input SHA-256: {data_sha256}")
+    if args.fold_workers:
+        fill_fold_cache(jobs, data_sha256, args.fold_workers)
     print(f"Running {len(jobs)} cells on {min(args.n_jobs, len(jobs))} workers", flush=True)
 
     outputs = Parallel(n_jobs=min(args.n_jobs, len(jobs)), return_as="generator")(

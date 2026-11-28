@@ -121,7 +121,7 @@ Finished cells are cached under `outputs/tables/sparse_linear/jobs/` and reused
 only for the same input-matrix SHA-256. Use `--no-resume` to recompute, and
 `--models`, `--experiments`, `--dates`, or `--n-jobs` to run a subset. Each
 running cell appends one JSON line per tuned outer fold to
-`jobs/<cell>.progress`, including its runtime. Watch overall progress live
+`jobs/<cell>.folds/` (one pickle per finished outer fold; restarts resume per fold). Watch overall progress live
 from a second terminal:
 
 ```bash

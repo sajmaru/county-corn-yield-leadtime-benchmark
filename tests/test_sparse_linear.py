@@ -6,6 +6,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -14,6 +15,7 @@ from reproducible_benchmark.config import TARGET
 from reproducible_benchmark.cv import (
     leave_one_state_out_nested_selection,
     leave_one_year_out_nested_selection,
+    set_fold_cache,
     walk_forward_nested_selection,
 )
 from reproducible_benchmark.history import rebuild_history_features
@@ -22,7 +24,6 @@ from reproducible_benchmark.predictions import validate_oof_frame
 from reproducible_benchmark.sparse_linear import (
     ScadConfig,
     fit_predict_sparse,
-    set_progress_file,
 )
 
 SIGNAL = ("x0", "x1", "x2")
@@ -139,19 +140,6 @@ class SparseTuningTests(unittest.TestCase):
         _, pred, _ = fit_predict_sparse(train, test, FEATURES + ["constant"], TARGET, "l0", "wf")
         self.assertTrue(np.isfinite(pred).all())
 
-    def test_progress_ledger_records_one_line_per_tuned_fold(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            ledger = Path(tmp) / "cell.progress"
-            set_progress_file(ledger)
-            try:
-                fit_predict_sparse(self.train, self.test, FEATURES, TARGET, "l0", "wf")
-            finally:
-                set_progress_file(None)
-            entries = [json.loads(line) for line in ledger.read_text().splitlines()]
-        self.assertEqual(len(entries), 1)
-        self.assertEqual(entries[0]["fold"], "2011")
-        self.assertEqual(entries[0]["model"], "l0")
-
 
 class NestedPipelineTests(unittest.TestCase):
     def test_every_protocol_emits_valid_tuned_oof_records(self) -> None:
@@ -173,6 +161,28 @@ class NestedPipelineTests(unittest.TestCase):
         result = leave_one_year_out_nested_selection(county_panel(), FEATURES, model_name="ridge")
         oof = pd.DataFrame(result["predictions"])
         self.assertFalse(any(column.startswith("tuning_") for column in oof.columns))
+
+    def test_fold_cache_resumes_and_claimed_folds_are_skipped(self) -> None:
+        data = county_panel()
+        with tempfile.TemporaryDirectory() as tmp:
+            folds = Path(tmp)
+            set_fold_cache(folds)
+            try:
+                first = leave_one_year_out_nested_selection(data, FEATURES, model_name="l0")
+                with patch("reproducible_benchmark.cv.select_features_train_only") as never:
+                    again = leave_one_year_out_nested_selection(data, FEATURES, model_name="l0")
+                never.assert_not_called()
+                self.assertEqual(first["r2"], again["r2"])
+
+                claimed = Path(tmp) / "claimed"
+                set_fold_cache(claimed, claim=True)
+                for year in data["year"].unique():
+                    (claimed / f"loyo__{year}.lock").touch()
+                leave_one_year_out_nested_selection(data, FEATURES, model_name="l0")
+                self.assertEqual(list(claimed.glob("*.pkl")), [])
+            finally:
+                set_fold_cache(None)
+            self.assertEqual(len(list(folds.glob("loyo__*.pkl"))), data["year"].nunique())
 
 
 if __name__ == "__main__":

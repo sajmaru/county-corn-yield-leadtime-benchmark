@@ -30,13 +30,13 @@ import pandas as pd
 from threadpoolctl import threadpool_limits
 
 from .config import STATE_NAMES, TABLE_DIR, TARGET, YEAR_MAX, YEAR_MIN
-from .cv import evaluate_all_protocols_nested_selection
+from .cv import evaluate_all_protocols_nested_selection, set_fold_cache
 from .data import load_benchmark_matrix
 from .feature_selection import SelectionConfig, end_of_season_candidate_features
 from .features import FORECAST_DATES
 from .leadtime_paper import flatten_metrics, run_detailed_leadtime
 from .predictions import validate_oof_frame
-from .sparse_linear import SPARSE_MODELS, set_progress_file
+from .sparse_linear import SPARSE_MODELS
 
 SPARSE_TABLE_DIR = TABLE_DIR / "sparse_linear"
 JOB_CACHE_DIR = SPARSE_TABLE_DIR / "jobs"
@@ -104,27 +104,37 @@ def run_job(job: Job, data_sha256: str) -> dict[str, pd.DataFrame]:
         return _run_model_comparison(data, job.model, data_sha256)
 
 
-def run_job_cached(job: Job, data_sha256: str, cache_dir: Path) -> dict[str, pd.DataFrame]:
-    """Reuse a finished cell only if it was produced from the same input matrix."""
+def run_job_cached(
+    job: Job, data_sha256: str, cache_dir: Path, claim: bool = False
+) -> dict[str, pd.DataFrame] | None:
+    """Reuse a finished cell only if it was produced from the same input matrix.
+
+    Finished outer folds are cached under ``<slug>.folds`` so a restart resumes
+    per fold. With ``claim`` the call only fills that fold cache (sharing folds
+    with other workers) and returns None; a later normal call assembles the cell.
+    """
     path = cache_dir / f"{job.slug}.pkl"
     if path.exists():
         cached = pd.read_pickle(path)
         if cached.get("data_sha256") == data_sha256:
-            return cached["frames"]
+            return None if claim else cached["frames"]
     started = time.time()
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    progress = cache_dir / f"{job.slug}.progress"
-    progress.write_text("")
-    set_progress_file(progress)
+    set_fold_cache(fold_dir(job, cache_dir), claim=claim)
     try:
         frames = run_job(job, data_sha256)
     finally:
-        set_progress_file(None)
+        set_fold_cache(None)
+    if claim:
+        return None
     pd.to_pickle(
         {"data_sha256": data_sha256, "seconds": time.time() - started, "frames": frames},
         path,
     )
     return frames
+
+
+def fold_dir(job: Job, cache_dir: Path = JOB_CACHE_DIR) -> Path:
+    return cache_dir / f"{job.slug}.folds"
 
 
 def folds_per_cell() -> int:
@@ -138,11 +148,11 @@ def progress_snapshot(jobs: Iterable[Job], cache_dir: Path = JOB_CACHE_DIR) -> p
     expected = folds_per_cell()
     rows = []
     for job in jobs:
-        progress = cache_dir / f"{job.slug}.progress"
+        folds = fold_dir(job, cache_dir)
         if (cache_dir / f"{job.slug}.pkl").exists():
             done, status = expected, "done"
-        elif progress.exists():
-            done, status = len(progress.read_text().splitlines()), "running"
+        elif folds.exists():
+            done, status = len(list(folds.glob("*.pkl"))), "running"
         else:
             done, status = 0, "queued"
         rows.append(

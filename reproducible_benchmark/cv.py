@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import numpy as np
 import pandas as pd
 from scipy.stats import pearsonr
@@ -244,14 +246,53 @@ def evaluate_all_protocols(
 def _fit_predict_with_selected(
     train, test, candidates, target, model_name, selection_config, protocol
 ):
-    selected, ranking = select_features_train_only(
-        train,
-        candidates,
-        target=target,
-        config=selection_config,
-    )
-    y_test, pred, tuning = _fit_predict(train, test, selected, target, model_name, protocol)
-    return y_test, pred, selected, ranking, tuning
+    def compute():
+        selected, ranking = select_features_train_only(
+            train,
+            candidates,
+            target=target,
+            config=selection_config,
+        )
+        y_test, pred, tuning = _fit_predict(train, test, selected, target, model_name, protocol)
+        return y_test, pred, selected, ranking, tuning
+
+    result = _cached_fold(protocol, test, compute)
+    if result is None:  # Another worker owns this fold; this pass is discarded.
+        empty = pd.DataFrame(columns=["feature", "rank", "importance", "selected", "selection_method"])
+        return test[target].to_numpy(dtype=float), np.zeros(len(test)), [], empty, {}
+    return result
+
+
+# Optional on-disk cache of finished outer folds, set by the sparse benchmark
+# runner so interrupted cells resume per fold. With ``claim`` set, parallel
+# workers split one cell's folds via lock files; unclaimed folds return None.
+_FOLD_CACHE: dict = {"dir": None, "claim": False}
+
+
+def set_fold_cache(directory, claim: bool = False) -> None:
+    """Cache outer folds under ``directory`` (``None`` disables)."""
+    _FOLD_CACHE.update(dir=directory, claim=claim)
+    if directory is not None:
+        directory.mkdir(parents=True, exist_ok=True)
+
+
+def _cached_fold(protocol, test, compute):
+    directory = _FOLD_CACHE["dir"]
+    if directory is None:
+        return compute()
+    fold = test["state_fips"].iloc[0] if protocol == "loso" else int(test["year"].iloc[0])
+    path = directory / f"{protocol}__{fold}.pkl"
+    if path.exists():
+        return pd.read_pickle(path)
+    if _FOLD_CACHE["claim"]:
+        try:
+            os.close(os.open(path.with_suffix(".lock"), os.O_CREAT | os.O_EXCL))
+        except FileExistsError:
+            return None
+    result = compute()
+    pd.to_pickle(result, path.with_suffix(".tmp"))
+    os.replace(path.with_suffix(".tmp"), path)
+    return result
 
 
 def _ranking_rows(ranking, metadata: dict) -> list[dict]:
