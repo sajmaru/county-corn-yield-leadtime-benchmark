@@ -33,6 +33,7 @@ from skglm.solvers import AndersonCD
 # skglm's SCAD proximal operator is exact when gamma > 1 + step size. Inputs are
 # standardized to unit variance, so every coordinate step size is 1.
 MIN_GAMMA_EXCLUSIVE = 2.0
+MAX_EPOCHS = 1000
 
 
 @dataclass(frozen=True)
@@ -66,8 +67,15 @@ def scad_path(
     gamma: float,
     tol: float,
     max_iter: int,
+    max_epochs: int = MAX_EPOCHS,
 ) -> ScadPath:
-    """Fit a warm-started SCAD path on centered, unit-variance predictors."""
+    """Fit a warm-started SCAD path on centered, unit-variance predictors.
+
+    Work per penalty is bounded by ``max_iter * max_epochs`` coordinate sweeps.
+    skglm's own default of 50,000 epochs per iteration is effectively unbounded
+    for nonconvex, ill-conditioned folds, so a point that cannot reach ``tol``
+    is reported through ``ScadPath.converged`` instead of running for hours.
+    """
     if gamma <= MIN_GAMMA_EXCLUSIVE:
         raise ValueError(f"SCAD gamma must exceed {MIN_GAMMA_EXCLUSIVE}, got {gamma}")
     _check_standardized(x)
@@ -78,6 +86,7 @@ def scad_path(
         solver=AndersonCD(
             tol=tol,
             max_iter=max_iter,
+            max_epochs=max_epochs,
             fit_intercept=False,
             warm_start=True,
         ),

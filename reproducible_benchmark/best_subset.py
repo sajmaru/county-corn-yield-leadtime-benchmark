@@ -170,8 +170,15 @@ class _SwapSolver:
                 return
 
     def polish(self, support: list[int]) -> list[int]:
-        """Apply best-improvement single swaps until none improves the fit."""
+        """Apply best-improvement single swaps until none improves the fit.
+
+        Exact improvements strictly increase the explained sum of squares, so a
+        support can never repeat. With (near-)singular Gram matrices, rounding
+        noise can still pass the improvement test and cycle among tied supports,
+        so a revisited support ends the search.
+        """
         support = list(support)
+        visited = {frozenset(support)}
         current = self.explained(support)
         while True:
             outside = self._outside(support)
@@ -191,7 +198,11 @@ class _SwapSolver:
             if best_move is None:
                 return support
             position, entering = best_move
-            support = support[:position] + support[position + 1 :] + [entering]
+            swapped = support[:position] + support[position + 1 :] + [entering]
+            if frozenset(swapped) in visited:
+                return support
+            visited.add(frozenset(swapped))
+            support = swapped
             current = self.explained(support)
             self.n_swaps += 1
 

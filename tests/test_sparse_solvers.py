@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import itertools
+import signal
 import unittest
 
 import numpy as np
 
 from reproducible_benchmark.best_subset import best_subset_path
 from reproducible_benchmark.scad import lambda_grid, scad_path
+
+
+def _raise_timeout(signum, frame):
+    raise TimeoutError("solver did not terminate")
 
 
 def correlated_design(seed: int, n_rows: int = 400, n_features: int = 8):
@@ -69,6 +74,24 @@ class BestSubsetTests(unittest.TestCase):
         for size, support in enumerate(path.supports, start=1):
             self.assertEqual(len(support), size)
             self.assertEqual(set(np.flatnonzero(path.coef_for_size(size))), set(support))
+
+    def test_terminates_on_exactly_collinear_predictors(self) -> None:
+        """Rank-deficient designs once made the swap search cycle forever."""
+        rng = np.random.default_rng(11)
+        base = rng.normal(size=(300, 6))
+        x = np.hstack([base, base @ rng.normal(size=(6, 14))])
+        x = (x - x.mean(axis=0)) / x.std(axis=0)
+        y = x[:, 0] - x[:, 3] + rng.normal(size=300)
+        y -= y.mean()
+        previous = signal.signal(signal.SIGALRM, _raise_timeout)
+        signal.alarm(60)
+        try:
+            path = best_subset_path(*gram_inputs(x, y))
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, previous)
+        self.assertEqual(len(path.supports), x.shape[1])
+        self.assertTrue(np.isfinite(path.coefs).all())
 
     def test_rejects_invalid_support_sizes(self) -> None:
         x, y = correlated_design(3)

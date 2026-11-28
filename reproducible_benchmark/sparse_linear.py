@@ -70,7 +70,8 @@ class ScadConfig:
     n_lambdas: int = 50
     lambda_min_ratio: float = 1e-4
     tol: float = 1e-8
-    max_iter: int = 1000
+    max_iter: int = 100
+    max_epochs: int = 1000
 
 
 @dataclass(frozen=True)
@@ -139,7 +140,15 @@ class _ScadSearch:
         predictions, n_nonzero, nonconverged = [], [], 0
         for gamma in dict.fromkeys(point["gamma"] for point in grid):
             lambdas = np.array([p["lambda"] for p in grid if p["gamma"] == gamma])
-            path = scad_path(arrays.x_fit, arrays.y_fit, lambdas, gamma, cfg.tol, cfg.max_iter)
+            path = scad_path(
+                arrays.x_fit,
+                arrays.y_fit,
+                lambdas,
+                gamma,
+                cfg.tol,
+                cfg.max_iter,
+                cfg.max_epochs,
+            )
             predictions.append(arrays.x_eval @ path.coefs.T + arrays.y_fit.mean())
             n_nonzero.append((path.coefs != 0).sum(axis=1))
             nonconverged += int((~path.converged).sum())
