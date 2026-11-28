@@ -19,14 +19,21 @@ from .features import FORECAST_DATES, leadtime_features
 from .predictions import validate_oof_frame
 
 LEADTIME_MODELS = ("ridge", "rf", "hgb")
+CROP_REPORT_VARIANTS = (("with_nass", True), ("no_nass", False))
 
 
 def run_detailed_leadtime(
     data: pd.DataFrame,
     data_sha256: str = "unspecified",
     models: tuple[str, ...] = LEADTIME_MODELS,
+    variants: tuple[tuple[str, bool], ...] = CROP_REPORT_VARIANTS,
+    date_labels: tuple[str, ...] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """Run dates × crop-report variants × models × nested CV protocols."""
+    """Run dates × crop-report variants × models × nested CV protocols.
+
+    ``variants`` and ``date_labels`` restrict the grid without changing each
+    date's ``date_order``. The no-report variant is evaluated with HGB only.
+    """
     rows: list[dict] = []
     per_fold_rows: list[dict] = []
     selection_rows: list[dict] = []
@@ -40,7 +47,8 @@ def run_detailed_leadtime(
     combos = [
         (date_order, forecast_date, variant, with_nass, model_name)
         for date_order, forecast_date in enumerate(FORECAST_DATES)
-        for variant, with_nass in (("with_nass", True), ("no_nass", False))
+        if date_labels is None or forecast_date.label in date_labels
+        for variant, with_nass in variants
         for model_name in (models if with_nass else ("hgb",))
     ]
     bar = tqdm(total=len(combos), desc="Lead-time (date×variant×model)", unit="combo") if tqdm else None
@@ -88,7 +96,7 @@ def run_detailed_leadtime(
             **availability,
         }
         for protocol, metrics in result.items():
-            row.update(_flatten(protocol, metrics))
+            row.update(flatten_metrics(protocol, metrics))
             for fold in metrics.get("folds", []):
                 per_fold_rows.append(
                     {
@@ -103,6 +111,7 @@ def run_detailed_leadtime(
                         "n_candidates": fold["n_candidates"],
                         "n_selected": fold["n_selected"],
                         **availability,
+                        **{k: v for k, v in fold.items() if k.startswith("tuning_")},
                     }
                 )
             selection_rows.extend(
@@ -269,7 +278,8 @@ def print_key_numbers(results: pd.DataFrame, gap: pd.DataFrame) -> None:
     print(f"Figures: {FIGURE_DIR}")
 
 
-def _flatten(prefix: str, result: dict) -> dict[str, float]:
+def flatten_metrics(prefix: str, result: dict) -> dict[str, float]:
+    """Prefix pooled protocol metrics, e.g. ``loyo_r2``, for one table row."""
     return {
         f"{prefix}_r2": result["r2"],
         f"{prefix}_rmse": result["rmse"],

@@ -6,7 +6,6 @@ import numpy as np
 import pandas as pd
 from scipy.stats import pearsonr
 from sklearn.metrics import mean_squared_error, r2_score
-from sklearn.preprocessing import StandardScaler
 
 from .config import RANDOM_SEED, TARGET
 from .feature_selection import (
@@ -17,36 +16,10 @@ from .feature_selection import (
 from .history import prepare_loyo_fold, rebuild_history_features
 from .models import build_model
 from .predictions import prediction_rows
+from .preprocessing import prepare_xy
+from .sparse_linear import SPARSE_MODELS, fit_predict_sparse
 
-
-def prepare_xy(
-    train: pd.DataFrame,
-    test: pd.DataFrame,
-    features: list[str],
-    target: str = TARGET,
-    model_name: str = "hgb",
-):
-    """Build train/test arrays with training-fold-only imputation.
-
-    Ridge receives standardized predictors. Tree models keep original scales.
-    """
-    x_train = train[features].to_numpy(dtype=float, copy=True)
-    y_train = train[target].to_numpy(dtype=float, copy=True)
-    x_test = test[features].to_numpy(dtype=float, copy=True)
-    y_test = test[target].to_numpy(dtype=float, copy=True)
-
-    means = np.nanmean(x_train, axis=0)
-    means = np.where(np.isnan(means), 0.0, means)
-    for col in range(x_train.shape[1]):
-        x_train[np.isnan(x_train[:, col]), col] = means[col]
-        x_test[np.isnan(x_test[:, col]), col] = means[col]
-
-    if model_name == "ridge":
-        scaler = StandardScaler()
-        x_train = scaler.fit_transform(x_train)
-        x_test = scaler.transform(x_test)
-
-    return x_train, y_train, x_test, y_test
+__all__ = ["prepare_xy", "metrics"]
 
 
 def metrics(y_true, y_pred) -> dict[str, float]:
@@ -89,13 +62,20 @@ def _prediction_metadata(
     }
 
 
-def _fit_predict(train, test, features, target, model_name):
+def _fit_predict(train, test, features, target, model_name, protocol):
+    """Fit one model on an outer fold; return truth, predictions, and tuning info.
+
+    Fixed-configuration models return an empty tuning dict. Sparse linear
+    models tune on protocol-aware inner splits of ``train`` only.
+    """
+    if model_name in SPARSE_MODELS:
+        return fit_predict_sparse(train, test, features, target, model_name, protocol)
     x_train, y_train, x_test, y_test = prepare_xy(
         train, test, features, target=target, model_name=model_name
     )
     model = build_model(model_name)
     model.fit(x_train, y_train)
-    return y_test, model.predict(x_test)
+    return y_test, model.predict(x_test), {}
 
 
 def leave_one_year_out(
@@ -113,10 +93,12 @@ def leave_one_year_out(
 
     for year in sorted(data["year"].unique()):
         train, test = prepare_loyo_fold(data, int(year), target=target)
-        y_test, pred = _fit_predict(train, test, features, target, model_name)
+        y_test, pred, tuning = _fit_predict(train, test, features, target, model_name, "loyo")
         all_true.extend(y_test)
         all_pred.extend(pred)
-        fold_rows.append({"fold": int(year), "n": len(y_test), "r2": r2_score(y_test, pred)})
+        fold_rows.append(
+            {"fold": int(year), "n": len(y_test), "r2": r2_score(y_test, pred), **tuning}
+        )
         predictions.extend(
             prediction_rows(
                 test,
@@ -130,7 +112,7 @@ def leave_one_year_out(
                     test,
                     n_candidates=len(features),
                     n_selected=len(features),
-                    metadata={"experiment": "fixed_feature_cv"},
+                    metadata={"experiment": "fixed_feature_cv", **tuning},
                 ),
             )
         )
@@ -165,10 +147,12 @@ def walk_forward(
         test = history_data[history_data["year"] == year]
         if len(train) == 0 or len(test) == 0:
             continue
-        y_test, pred = _fit_predict(train, test, features, target, model_name)
+        y_test, pred, tuning = _fit_predict(train, test, features, target, model_name, "wf")
         all_true.extend(y_test)
         all_pred.extend(pred)
-        fold_rows.append({"fold": int(year), "n": len(y_test), "r2": r2_score(y_test, pred)})
+        fold_rows.append(
+            {"fold": int(year), "n": len(y_test), "r2": r2_score(y_test, pred), **tuning}
+        )
         predictions.extend(
             prediction_rows(
                 test,
@@ -182,7 +166,7 @@ def walk_forward(
                     test,
                     n_candidates=len(features),
                     n_selected=len(features),
-                    metadata={"experiment": "fixed_feature_cv"},
+                    metadata={"experiment": "fixed_feature_cv", **tuning},
                 ),
             )
         )
@@ -211,10 +195,12 @@ def leave_one_state_out(
     for state in sorted(history_data["state_fips"].unique()):
         train = history_data[history_data["state_fips"] != state]
         test = history_data[history_data["state_fips"] == state]
-        y_test, pred = _fit_predict(train, test, features, target, model_name)
+        y_test, pred, tuning = _fit_predict(train, test, features, target, model_name, "loso")
         all_true.extend(y_test)
         all_pred.extend(pred)
-        fold_rows.append({"fold": str(state), "n": len(y_test), "r2": r2_score(y_test, pred)})
+        fold_rows.append(
+            {"fold": str(state), "n": len(y_test), "r2": r2_score(y_test, pred), **tuning}
+        )
         predictions.extend(
             prediction_rows(
                 test,
@@ -228,7 +214,7 @@ def leave_one_state_out(
                     test,
                     n_candidates=len(features),
                     n_selected=len(features),
-                    metadata={"experiment": "fixed_feature_cv"},
+                    metadata={"experiment": "fixed_feature_cv", **tuning},
                 ),
             )
         )
@@ -255,15 +241,17 @@ def evaluate_all_protocols(
     }
 
 
-def _fit_predict_with_selected(train, test, candidates, target, model_name, selection_config):
+def _fit_predict_with_selected(
+    train, test, candidates, target, model_name, selection_config, protocol
+):
     selected, ranking = select_features_train_only(
         train,
         candidates,
         target=target,
         config=selection_config,
     )
-    y_test, pred = _fit_predict(train, test, selected, target, model_name)
-    return y_test, pred, selected, ranking
+    y_test, pred, tuning = _fit_predict(train, test, selected, target, model_name, protocol)
+    return y_test, pred, selected, ranking, tuning
 
 
 def _ranking_rows(ranking, metadata: dict) -> list[dict]:
@@ -305,8 +293,8 @@ def leave_one_year_out_nested_selection(
 
     for year in sorted(data["year"].unique()):
         train, test = prepare_loyo_fold(data, int(year), target=target)
-        y_test, pred, selected, ranking = _fit_predict_with_selected(
-            train, test, candidates, target, model_name, selection_config
+        y_test, pred, selected, ranking, tuning = _fit_predict_with_selected(
+            train, test, candidates, target, model_name, selection_config, "loyo"
         )
         predictions.extend(
             prediction_rows(
@@ -321,7 +309,7 @@ def leave_one_year_out_nested_selection(
                     test,
                     n_candidates=len(candidates),
                     n_selected=len(selected),
-                    metadata=base_meta,
+                    metadata={**base_meta, **tuning},
                 ),
             )
         )
@@ -334,6 +322,7 @@ def leave_one_year_out_nested_selection(
                 "r2": r2_score(y_test, pred),
                 "n_candidates": len(candidates),
                 "n_selected": len(selected),
+                **tuning,
             }
         )
         selection_rows.extend(
@@ -388,8 +377,8 @@ def walk_forward_nested_selection(
         test = history_data[history_data["year"] == year]
         if len(train) == 0 or len(test) == 0:
             continue
-        y_test, pred, selected, ranking = _fit_predict_with_selected(
-            train, test, candidates, target, model_name, selection_config
+        y_test, pred, selected, ranking, tuning = _fit_predict_with_selected(
+            train, test, candidates, target, model_name, selection_config, "wf"
         )
         predictions.extend(
             prediction_rows(
@@ -404,7 +393,7 @@ def walk_forward_nested_selection(
                     test,
                     n_candidates=len(candidates),
                     n_selected=len(selected),
-                    metadata=base_meta,
+                    metadata={**base_meta, **tuning},
                 ),
             )
         )
@@ -417,6 +406,7 @@ def walk_forward_nested_selection(
                 "r2": r2_score(y_test, pred),
                 "n_candidates": len(candidates),
                 "n_selected": len(selected),
+                **tuning,
             }
         )
         selection_rows.extend(
@@ -465,8 +455,8 @@ def leave_one_state_out_nested_selection(
     for state in sorted(history_data["state_fips"].unique()):
         train = history_data[history_data["state_fips"] != state]
         test = history_data[history_data["state_fips"] == state]
-        y_test, pred, selected, ranking = _fit_predict_with_selected(
-            train, test, candidates, target, model_name, selection_config
+        y_test, pred, selected, ranking, tuning = _fit_predict_with_selected(
+            train, test, candidates, target, model_name, selection_config, "loso"
         )
         predictions.extend(
             prediction_rows(
@@ -481,7 +471,7 @@ def leave_one_state_out_nested_selection(
                     test,
                     n_candidates=len(candidates),
                     n_selected=len(selected),
-                    metadata=base_meta,
+                    metadata={**base_meta, **tuning},
                 ),
             )
         )
@@ -494,6 +484,7 @@ def leave_one_state_out_nested_selection(
                 "r2": r2_score(y_test, pred),
                 "n_candidates": len(candidates),
                 "n_selected": len(selected),
+                **tuning,
             }
         )
         selection_rows.extend(

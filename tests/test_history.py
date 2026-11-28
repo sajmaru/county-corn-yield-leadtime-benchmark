@@ -66,12 +66,12 @@ class HistoryFeatureTests(unittest.TestCase):
         def capture_2013_history(frame: pd.DataFrame) -> float:
             captured: list[float] = []
 
-            def fake_fit(train, test, features, target, model_name):
+            def fake_fit(train, test, features, target, model_name, protocol):
                 if int(test["year"].iloc[0]) == 2012:
                     row = train[(train["FIPS"] == "19001") & (train["year"] == 2013)]
                     captured.append(float(row["yield_lag_mean5"].iloc[0]))
                 truth = test[target].to_numpy(dtype=float)
-                return truth, truth.copy()
+                return truth, truth.copy(), {}
 
             with patch("reproducible_benchmark.cv._fit_predict", side_effect=fake_fit):
                 leave_one_year_out(frame, ["yield_lag_mean5"])
@@ -86,7 +86,7 @@ class HistoryFeatureTests(unittest.TestCase):
         def capture_2013_history(frame: pd.DataFrame) -> float:
             captured: list[float] = []
 
-            def fake_fit(train, test, candidates, target, model_name, config):
+            def fake_fit(train, test, candidates, target, model_name, config, protocol):
                 if int(test["year"].iloc[0]) == 2012:
                     row = train[(train["FIPS"] == "19001") & (train["year"] == 2013)]
                     captured.append(float(row["yield_lag_mean5"].iloc[0]))
@@ -100,7 +100,7 @@ class HistoryFeatureTests(unittest.TestCase):
                         "selection_method": "test",
                     }
                 )
-                return truth, truth.copy(), candidates, ranking
+                return truth, truth.copy(), candidates, ranking, {}
 
             with patch(
                 "reproducible_benchmark.cv._fit_predict_with_selected",

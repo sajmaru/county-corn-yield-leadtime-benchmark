@@ -8,6 +8,8 @@ pyarrow
 scipy
 scikit-learn
 matplotlib
+# SCAD paths for the sparse linear comparators (L0 best subset is pure NumPy).
+skglm
 
 # Source-data pipeline (rebuilding the matrix from public APIs/GEE).
 # Needed only for the data_pipeline/ scripts.

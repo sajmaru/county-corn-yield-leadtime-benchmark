@@ -29,6 +29,7 @@ python -m reproducible_benchmark.scripts.write_availability_manifest
 python -m reproducible_benchmark.scripts.run_wf_baselines
 python -m reproducible_benchmark.scripts.run_uncertainty
 python -m reproducible_benchmark.scripts.run_feature_cap_sensitivity
+python -m reproducible_benchmark.scripts.run_sparse_linear
 ```
 
 - `run_significance_tests.py` runs paired Wilcoxon/t-tests between
@@ -85,6 +86,40 @@ Lead-time experiments now run Ridge, RF, and HGB across all six dates. The paper
 figures retain HGB detail and add a WF curve comparing all three model families.
 `run_feature_cap_sensitivity.py` evaluates nested HGB selection caps 40, 65, 81,
 and 100, with cap-specific selection provenance.
+
+## Sparse linear comparators (L0 and SCAD)
+
+`run_sparse_linear.py` reruns every Ridge comparison with two sparse linear
+models:
+
+- the lead-time table: six dates, with crop reports, LOYO / walk-forward / LOSO;
+- the broad-pool model comparison.
+
+Folds, candidate pools, and nested RF/TreeSHAP top-81 selection are identical
+to Ridge; only the estimator differs. Results are written to
+`outputs/tables/sparse_linear/`, never over the original tables.
+
+- **L0** (`best_subset.py`): L0-constrained least squares for every support
+  size. Forward and backward warm-started paths are polished by exhaustive
+  single-swap local search, then refined across neighbouring sizes. Returned
+  supports are swap-optimal, not certified global optima. `tests/test_sparse_solvers.py`
+  checks them against brute-force enumeration.
+- **SCAD** (`scad.py`): Fan-Li SCAD paths from skglm coordinate descent with
+  warm starts. The least-squares term is QR-compressed, which gives the same
+  objective on `p` rather than `n` rows. The solver is checked against the
+  closed-form solution under an orthonormal design.
+- **Tuning** (`sparse_linear.py`, `inner_cv.py`): hyperparameters (support
+  size; gamma x lambda) minimize pooled validation MSE on protocol-aware inner
+  splits of each outer-training fold. Those splits are year groups with rebuilt
+  histories (LOYO), rolling origin (WF), or state groups (LOSO). The chosen
+  configuration is refitted on the full outer-training fold. Imputation and
+  standardization are always fitted on the rows being fitted. Each fold
+  records its chosen hyperparameters, inner RMSE, grid-boundary flags,
+  nonzero count, and solver-convergence count as `tuning_*` columns.
+
+Finished cells are cached under `outputs/tables/sparse_linear/jobs/` and reused
+only for the same input-matrix SHA-256. Use `--no-resume` to recompute, and
+`--models`, `--experiments`, `--dates`, or `--n-jobs` to run a subset.
 
 ## Important methodological correction
 
