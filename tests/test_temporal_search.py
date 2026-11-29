@@ -78,5 +78,16 @@ class SearchTests(unittest.TestCase):
             self.assertEqual(first["epochs"], len(first["final_train_curves"][0]))
 
 
+class OuterFoldTests(unittest.TestCase):
+    def test_real_outer_folds_match_legacy_counts_and_are_disjoint(self) -> None:
+        from reproducible_benchmark.temporal_search_benchmark import outer_folds, outer_split
+
+        for protocol, expected in (("loyo", 26), ("wf", 21), ("loso", 12)):
+            folds = outer_folds(protocol)
+            self.assertEqual(len(folds), expected, protocol)
+            total = sum(len(outer_split(protocol, fold)[1]) for fold in folds)
+            self.assertGreater(total, 0, protocol)  # outer_split itself rejects empty/overlapping splits
+
+
 if __name__ == "__main__":
     unittest.main()

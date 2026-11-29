@@ -108,12 +108,19 @@ def main() -> None:
                  for f in outer_folds(p)[: args.max_folds]]
         paths = {t: os.path.join(fold_dir, "__".join(map(str, t)).replace(" ", "_") + ".pkl") for t in tasks}
         todo = [t for t in tasks if not os.path.exists(paths[t])]
+        for t in todo:  # stale failures from an earlier attempt are retried
+            if os.path.exists(paths[t] + ".error"):
+                os.remove(paths[t] + ".error")
         print(f"{len(tasks)} outer folds requested, {len(tasks) - len(todo)} already done, {len(todo)} to run; "
               f"budget={asdict(budget)}, workers={args.n_jobs}")
         jobs = Parallel(n_jobs=args.n_jobs, return_as="generator_unordered")(
             delayed(run_fold)(t, budget, paths[t]) for t in todo)
         for _ in tqdm(jobs, total=len(todo), unit="fold", desc="neural search", smoothing=0.05):
             pass
+        failed = [p for p in os.listdir(fold_dir) if p.endswith(".error")]
+        if failed:
+            print(f"WARNING: {len(failed)} folds failed; see *.error in {fold_dir}. "
+                  "Rerunning the same command retries only unfinished folds.")
     assemble(out_dir, fold_dir)
 
 

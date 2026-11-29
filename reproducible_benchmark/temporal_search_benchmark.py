@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import pickle
+import traceback
 import warnings
 from dataclasses import asdict
 from functools import lru_cache
@@ -33,25 +34,43 @@ def _history_data() -> pd.DataFrame:
     return rebuild_history_features(_data(), target=TARGET)
 
 
-def outer_folds(protocol: str) -> list[int]:
+def outer_folds(protocol: str) -> list:
+    """Outer fold keys: years (int) for LOYO/WF, state codes (str, as stored) for LOSO."""
     data = _data()
     if protocol == "loyo":
         return sorted(int(y) for y in data["year"].unique())
     if protocol == "wf":
         return sorted(int(y) for y in data["year"].unique())[WF_MIN_TRAIN_YEARS:]
-    return sorted(int(s) for s in data["state_fips"].unique())
+    return sorted(data["state_fips"].unique())
 
 
-def outer_split(protocol: str, fold: int) -> tuple[pd.DataFrame, pd.DataFrame]:
+def outer_split(protocol: str, fold) -> tuple[pd.DataFrame, pd.DataFrame]:
     if protocol == "loyo":
-        return prepare_loyo_fold(_data(), fold, target=TARGET)
-    history = _history_data()
-    if protocol == "wf":
-        return history[history["year"] < fold], history[history["year"] == fold]
-    return history[history["state_fips"] != fold], history[history["state_fips"] == fold]
+        train, test = prepare_loyo_fold(_data(), fold, target=TARGET)
+    else:
+        history = _history_data()
+        column = "year" if protocol == "wf" else "state_fips"
+        held_out = history[column] == fold
+        train = history[history["year"] < fold] if protocol == "wf" else history[~held_out]
+        test = history[held_out]
+    if test.empty or train.empty:
+        raise ValueError(f"Empty outer split for {protocol} fold {fold!r}")
+    if not train[["FIPS", "year"]].merge(test[["FIPS", "year"]]).empty:
+        raise ValueError(f"Outer train and test overlap for {protocol} fold {fold!r}")
+    return train, test
 
 
 def run_fold(task: tuple, budget: SearchBudget, path: str) -> str:
+    """Run one fold; on failure write ``<path>.error`` so other folds keep running."""
+    try:
+        return _run_fold(task, budget, path)
+    except Exception:  # noqa: BLE001 - recorded and reported by the runner
+        with open(f"{path}.error", "w") as handle:
+            handle.write(traceback.format_exc())
+        return f"{path}.error"
+
+
+def _run_fold(task: tuple, budget: SearchBudget, path: str) -> str:
     model, date_label, protocol, fold = task
     os.environ["OMP_NUM_THREADS"] = "1"
     # All-missing static columns in early training years are imputed with 0 by design.
