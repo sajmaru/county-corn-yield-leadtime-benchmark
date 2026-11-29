@@ -36,7 +36,7 @@ class NeuralConfig:
     learning_rate: float
     weight_decay: float
     batch_size: int
-    scheduler: str  # "none" or "cosine" (cosine period = max_epochs)
+    lr_decay: float  # learning rate multiplied by this every epoch; 1.0 = constant
     grad_clip: float  # 0 disables clipping
     static_missing_indicators: bool
     optimizer: str = "adam"  # "adam" (L2 penalty in the gradient) or "adamw" (decoupled decay)

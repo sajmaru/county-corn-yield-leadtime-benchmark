@@ -14,7 +14,7 @@ from reproducible_benchmark.features import FORECAST_DATES
 from reproducible_benchmark.history import prepare_loyo_fold
 from reproducible_benchmark.temporal_data import build_temporal_split
 from reproducible_benchmark.temporal_search import (
-    SearchBudget, legacy_config, prepare, sample_configs, train, tune_and_predict,
+    SearchBudget, legacy_config, pooled_curve, prepare, sample_configs, train, tune_and_predict,
 )
 from reproducible_benchmark.temporal_tuned_models import CausalConv, tcn_receptive_field
 from tests.test_temporal_models import _synthetic_matrix
@@ -73,12 +73,25 @@ class SearchTests(unittest.TestCase):
         configs = sample_configs("gru", 32, n_steps=3, seed=0)
         self.assertEqual({c.optimizer for c in configs}, {"adam", "adamw"})
         self.assertEqual({c.loss for c in configs}, {"mse", "huber"})
+        self.assertEqual({c.lr_decay for c in configs[1:]}, {1.0, 0.98, 0.95})
+        for c in configs[1:]:  # decoupled (AdamW) decay needs a larger range than L2 (Adam)
+            low, high = (1e-4, 1e-1) if c.optimizer == "adamw" else (1e-6, 1e-3)
+            self.assertTrue(low <= c.weight_decay <= high, c)
         prepared = prepare(self.train, self.test, self.split, indicators=False)
         for optimizer in ("adam", "adamw"):
             for loss in ("mse", "huber"):
                 cfg = replace(legacy_config("tcn"), optimizer=optimizer, loss=loss)
                 _, history = train(cfg, prepared, seed=0, epochs=2, validate=False)
                 self.assertTrue(np.isfinite(history["train_loss"]).all())
+
+    def test_divergence_is_recorded_and_never_selected(self) -> None:
+        prepared = prepare(self.train, self.test, self.split, indicators=False)
+        cfg = replace(legacy_config("gru"), learning_rate=1e12, max_epochs=5, patience=2)
+        _, history = train(cfg, prepared, seed=0)
+        self.assertTrue(history["diverged"] or not np.isfinite(history["val_mse"]).all())
+        curve = pooled_curve([[5.0, 4.0, 6.0], [np.inf]], [1, 1])
+        self.assertTrue(np.isinf(curve).all())  # a diverged split disqualifies the config
+        self.assertEqual(int(pooled_curve([[5.0, 4.0, 6.0], [3.0, 2.0]], [1, 1]).argmin()), 1)
 
     def test_outer_test_target_never_influences_predictions(self) -> None:
         for model, protocol in (("gru", "loyo"), ("tcn", "wf")):

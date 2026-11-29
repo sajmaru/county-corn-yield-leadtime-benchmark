@@ -53,13 +53,16 @@ def parse_args() -> argparse.Namespace:
 
 def assemble(out_dir: str, fold_dir: str) -> None:
     sha = file_sha256()
-    oof, folds, tuning = [], [], []
+    oof, folds, tuning, origins = [], [], [], set()
     for name in sorted(os.listdir(fold_dir)):
         if not name.endswith(".pkl"):
             continue
         with open(os.path.join(fold_dir, name), "rb") as handle:
             r = pickle.load(handle)
         model, date_label, protocol, fold = r["task"]
+        if r["data_sha256"] != sha:
+            raise ValueError(f"{name} was computed on different data ({r['data_sha256'][:12]} != {sha[:12]})")
+        origins.add((r["code_commit"], r["code_dirty"], tuple(sorted(r["budget"].items()))))
         date_order = next(i for i, d in enumerate(FORECAST_DATES) if d.label == date_label)
         meta = {**r["metadata"], "experiment": "neural_tuned", "variant": "with_nass", "date_label": date_label,
                 "date_order": date_order, "data_sha256": sha, "selection_method": "full_candidate_pool_temporal_split_v1",
@@ -73,10 +76,19 @@ def assemble(out_dir: str, fold_dir: str) -> None:
         tuning.append({"model": model, "date_label": date_label, "protocol": protocol, "fold": fold,
                        "epochs": r["epochs"], "inner_rmse": r["inner_score_rmse"], "seconds": r["seconds"],
                        "n_inner_splits": r["n_inner_splits"], "hit_max_epochs": r["epochs"] >= r["config"]["max_epochs"],
+                       "code_commit": r["code_commit"],
+                       "n_diverged_inner_fits": sum(h.get("diverged", False) for t in r["trials"]
+                                                     for run in t["runs"] for h in run),
                        **{f"cfg_{k}": v for k, v in r["config"].items()}, **{f"budget_{k}": v for k, v in r["budget"].items()}})
     if not oof:
         print("No finished folds yet.")
         return
+    if len(origins) > 1:
+        raise ValueError(f"Folds come from different code commits or budgets: {sorted(origins)}")
+    commit, dirty, _ = next(iter(origins))
+    if dirty:
+        print("WARNING: folds were computed with uncommitted code changes.")
+    print(f"All folds: data {sha[:12]}, code {commit[:10]}")
     oof = pd.DataFrame(oof)
     for _, part in oof.groupby("seed"):
         validate_oof_frame(part)

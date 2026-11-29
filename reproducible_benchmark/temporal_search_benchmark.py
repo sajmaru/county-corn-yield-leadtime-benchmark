@@ -4,18 +4,23 @@ from __future__ import annotations
 
 import os
 import pickle
+import platform
+import subprocess
 import traceback
 import warnings
 from dataclasses import asdict
 from functools import lru_cache
 
+import numpy as np
 import pandas as pd
+import torch
 
 from .config import TARGET
 from .cv import _prediction_metadata
 from .data import load_benchmark_matrix
 from .features import FORECAST_DATES
 from .history import prepare_loyo_fold, rebuild_history_features
+from .provenance import file_sha256
 from .temporal_data import build_temporal_split
 from .temporal_search import SearchBudget, tune_and_predict
 from .uncertainty import _derived_seed
@@ -27,6 +32,23 @@ BASE_SEED = 42
 @lru_cache(maxsize=1)
 def _data() -> pd.DataFrame:
     return load_benchmark_matrix()
+
+
+@lru_cache(maxsize=1)
+def provenance() -> dict:
+    """Data hash, code commit (and whether the tree was dirty), and key package versions."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True).stdout.strip()
+
+    return {
+        "data_sha256": file_sha256(),
+        "code_commit": git("rev-parse", "HEAD"),
+        "code_dirty": bool(git("status", "--porcelain", "--untracked-files=no")),
+        "versions": {"torch": torch.__version__, "numpy": np.__version__, "pandas": pd.__version__,
+                     "python": platform.python_version(), "platform": platform.platform()},
+    }
 
 
 @lru_cache(maxsize=2)
@@ -88,6 +110,7 @@ def _run_fold(task: tuple, budget: SearchBudget, path: str) -> str:
         "metadata": _prediction_metadata(train, test, n_candidates=n_inputs, n_selected=n_inputs, metadata={}),
         "n_temporal_channels": split.n_channels,
         "n_static_features": split.n_static,
+        **provenance(),
     }
     tmp = f"{path}.tmp"
     with open(tmp, "wb") as handle:

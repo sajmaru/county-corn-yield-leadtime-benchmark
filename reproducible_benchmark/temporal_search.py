@@ -68,7 +68,7 @@ def legacy_config(model: str) -> NeuralConfig:
     return NeuralConfig(
         model=model, hidden=64 if model == "gru" else 32, layers=1 if model == "gru" else 3,
         kernel=3, dropout=0.1, static_hidden=32, head_hidden=32, learning_rate=1e-3,
-        weight_decay=1e-4, batch_size=256, scheduler="none", grad_clip=0.0,
+        weight_decay=1e-4, batch_size=256, lr_decay=1.0, grad_clip=0.0,
         static_missing_indicators=False,
     )
 
@@ -84,6 +84,10 @@ def sample_configs(model: str, n_trials: int, n_steps: int, seed: int) -> list[N
         else:
             kernel, layers = tcn_shapes[rng.integers(len(tcn_shapes))]
             hidden = int(rng.choice([16, 32, 64]))
+        optimizer = str(rng.choice(["adam", "adamw"]))
+        # Adam adds the decay to the gradient (L2); AdamW decays weights directly by
+        # lr * wd per step, so it needs a larger range to have any effect.
+        decay_range = (-4, -1) if optimizer == "adamw" else (-6, -3)
         configs.append(
             NeuralConfig(
                 model=model, hidden=hidden, layers=int(layers), kernel=int(kernel),
@@ -91,12 +95,13 @@ def sample_configs(model: str, n_trials: int, n_steps: int, seed: int) -> list[N
                 static_hidden=int(rng.choice([32, 64, 128])),
                 head_hidden=int(rng.choice([32, 64, 128])),
                 learning_rate=float(10 ** rng.uniform(np.log10(3e-4), np.log10(3e-3))),
-                weight_decay=float(10 ** rng.uniform(-6, -3)),
+                weight_decay=float(10 ** rng.uniform(*decay_range)),
                 batch_size=int(rng.choice([256, 512, 1024])),
-                scheduler=str(rng.choice(["none", "cosine"])),
+                # Halving every ~34 (0.98) or ~14 (0.95) epochs matches observed training lengths.
+                lr_decay=float(rng.choice([1.0, 0.98, 0.95])),
                 grad_clip=float(rng.choice([0.0, 1.0])),
                 static_missing_indicators=bool(rng.integers(2)),
-                optimizer=str(rng.choice(["adam", "adamw"])),
+                optimizer=optimizer,
                 loss=str(rng.choice(["mse", "huber"])),
             )
         )
@@ -139,21 +144,22 @@ def train(cfg: NeuralConfig, prepared: Prepared, seed: int, epochs: int | None =
           validate: bool = True) -> tuple[nn.Module, dict]:
     """Train on ``prepared.fit``. With ``validate``, early-stop on ``prepared.evaluate``.
 
-    Without validation, train exactly ``epochs`` epochs (final refit). The cosine
-    period is always ``max_epochs``, so a refit follows the same learning-rate
-    trajectory the inner runs saw.
+    Without validation, train exactly ``epochs`` epochs (final refit). The
+    learning-rate decay is per epoch, so a refit follows the same learning-rate
+    trajectory the inner runs saw. A non-finite loss (divergence) ends the run;
+    its validation MSE is recorded as ``inf`` so it can never be selected.
     """
     fit = prepared.fit
     model = build_tuned_model(cfg, fit.temporal.shape[2], fit.static.shape[1], seed)
     optimizer_class = torch.optim.AdamW if cfg.optimizer == "adamw" else torch.optim.Adam
     optimizer = optimizer_class(model.parameters(), lr=cfg.learning_rate, weight_decay=cfg.weight_decay)
     loss_fn = nn.functional.huber_loss if cfg.loss == "huber" else nn.functional.mse_loss
-    scheduler = (torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=cfg.max_epochs)
-                 if cfg.scheduler == "cosine" else None)
+    scheduler = (torch.optim.lr_scheduler.ExponentialLR(optimizer, gamma=cfg.lr_decay)
+                 if cfg.lr_decay < 1.0 else None)
     generator = torch.Generator().manual_seed(seed)
     temporal, static = torch.from_numpy(fit.temporal), torch.from_numpy(fit.static)
     y = torch.from_numpy((fit.y - prepared.y_mean) / prepared.y_std)
-    history: dict = {"train_loss": [], "val_mse": [], "best_epoch": 0}
+    history: dict = {"train_loss": [], "val_mse": [], "best_epoch": 0, "diverged": False}
     best = np.inf
     for epoch in range(1, (epochs or cfg.max_epochs) + 1):
         model.train()
@@ -168,11 +174,18 @@ def train(cfg: NeuralConfig, prepared: Prepared, seed: int, epochs: int | None =
             total += loss.item() * len(idx)
         # Training objective on the standardized target (MSE or Huber); validation is MSE in bu/acre^2.
         history["train_loss"].append(total / len(y))
+        if not np.isfinite(total):
+            history["diverged"] = True
+            if validate:
+                history["val_mse"].append(np.inf)
+            break
         if scheduler is not None:
             scheduler.step()
         if not validate:
             continue
         val_mse = float(np.mean((predict(model, prepared.evaluate, prepared) - prepared.evaluate.y) ** 2))
+        if not np.isfinite(val_mse):
+            val_mse = np.inf
         history["val_mse"].append(val_mse)
         if val_mse < best * (1 - 1e-4):
             best, history["best_epoch"] = val_mse, epoch
@@ -213,12 +226,16 @@ def tune_and_predict(train_rows: pd.DataFrame, test_rows: pd.DataFrame, split: T
     extra = list(range(1, budget.finalist_seeds + 1))
     finalists = [evaluate(configs[i], extra, trials[i]["runs"]) | {"trial": i} for i in ranked]
     winner = min(finalists, key=lambda f: f["score_mse"])
+    if not np.isfinite(winner["score_mse"]):
+        raise RuntimeError("Every configuration diverged on the inner splits.")
     cfg = configs[winner["trial"]]
 
     outer = prepare(train_rows, test_rows, split, cfg.static_missing_indicators, target)
     predictions, final_curves = [], []
     for s in range(budget.n_seeds):
         fitted, history = train(cfg, outer, seed + 1000 + s, epochs=winner["best_epoch"], validate=False)
+        if history["diverged"]:
+            raise RuntimeError(f"Final refit diverged (seed index {s}).")
         predictions.append(predict(fitted, outer.evaluate, outer))
         final_curves.append(history["train_loss"])
     return {
