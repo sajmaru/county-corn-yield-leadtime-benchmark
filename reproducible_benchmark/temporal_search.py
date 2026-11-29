@@ -42,7 +42,7 @@ PREDICT_CHUNK = 8192
 
 @dataclass(frozen=True)
 class SearchBudget:
-    n_trials: int = 16
+    n_trials: int = 32
     n_finalists: int = 3
     finalist_seeds: int = 2  # extra seeds per finalist
     n_seeds: int = 5  # final refits on the outer-training fold
@@ -96,6 +96,8 @@ def sample_configs(model: str, n_trials: int, n_steps: int, seed: int) -> list[N
                 scheduler=str(rng.choice(["none", "cosine"])),
                 grad_clip=float(rng.choice([0.0, 1.0])),
                 static_missing_indicators=bool(rng.integers(2)),
+                optimizer=str(rng.choice(["adam", "adamw"])),
+                loss=str(rng.choice(["mse", "huber"])),
             )
         )
     return configs
@@ -143,26 +145,29 @@ def train(cfg: NeuralConfig, prepared: Prepared, seed: int, epochs: int | None =
     """
     fit = prepared.fit
     model = build_tuned_model(cfg, fit.temporal.shape[2], fit.static.shape[1], seed)
-    optimizer = torch.optim.Adam(model.parameters(), lr=cfg.learning_rate, weight_decay=cfg.weight_decay)
+    optimizer_class = torch.optim.AdamW if cfg.optimizer == "adamw" else torch.optim.Adam
+    optimizer = optimizer_class(model.parameters(), lr=cfg.learning_rate, weight_decay=cfg.weight_decay)
+    loss_fn = nn.functional.huber_loss if cfg.loss == "huber" else nn.functional.mse_loss
     scheduler = (torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=cfg.max_epochs)
                  if cfg.scheduler == "cosine" else None)
     generator = torch.Generator().manual_seed(seed)
     temporal, static = torch.from_numpy(fit.temporal), torch.from_numpy(fit.static)
     y = torch.from_numpy((fit.y - prepared.y_mean) / prepared.y_std)
-    history: dict = {"train_mse": [], "val_mse": [], "best_epoch": 0}
+    history: dict = {"train_loss": [], "val_mse": [], "best_epoch": 0}
     best = np.inf
     for epoch in range(1, (epochs or cfg.max_epochs) + 1):
         model.train()
         total = 0.0
         for idx in torch.randperm(len(y), generator=generator).split(cfg.batch_size):
             optimizer.zero_grad()
-            loss = nn.functional.mse_loss(model(temporal[idx], static[idx]), y[idx])
+            loss = loss_fn(model(temporal[idx], static[idx]), y[idx])
             loss.backward()
             if cfg.grad_clip:
                 nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
             optimizer.step()
             total += loss.item() * len(idx)
-        history["train_mse"].append(total / len(y) * prepared.y_std**2)
+        # Training objective on the standardized target (MSE or Huber); validation is MSE in bu/acre^2.
+        history["train_loss"].append(total / len(y))
         if scheduler is not None:
             scheduler.step()
         if not validate:
@@ -215,7 +220,7 @@ def tune_and_predict(train_rows: pd.DataFrame, test_rows: pd.DataFrame, split: T
     for s in range(budget.n_seeds):
         fitted, history = train(cfg, outer, seed + 1000 + s, epochs=winner["best_epoch"], validate=False)
         predictions.append(predict(fitted, outer.evaluate, outer))
-        final_curves.append(history["train_mse"])
+        final_curves.append(history["train_loss"])
     return {
         "y_test": outer.evaluate.y.astype(float),
         "predictions": np.array(predictions),

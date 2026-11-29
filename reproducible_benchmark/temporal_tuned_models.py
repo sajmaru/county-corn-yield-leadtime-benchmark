@@ -39,6 +39,8 @@ class NeuralConfig:
     scheduler: str  # "none" or "cosine" (cosine period = max_epochs)
     grad_clip: float  # 0 disables clipping
     static_missing_indicators: bool
+    optimizer: str = "adam"  # "adam" (L2 penalty in the gradient) or "adamw" (decoupled decay)
+    loss: str = "mse"  # "mse" or "huber" (delta = 1 on the standardized target)
     max_epochs: int = 300
     patience: int = 30
 

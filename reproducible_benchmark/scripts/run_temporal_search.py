@@ -10,7 +10,7 @@ Pilot (first 2 folds of one cell, small budget):
         --models gru tcn --dates "Jul 1" --protocols loyo --max-folds 2
 
 Assemble outputs from whatever folds are finished:
-    python -m reproducible_benchmark.scripts.run_temporal_search --tag v3 --assemble-only
+    python -m reproducible_benchmark.scripts.run_temporal_search --tag final --assemble-only
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ DATES = [d.label for d in FORECAST_DATES[1:]]  # no monthly sequence on Apr 1
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--tag", default="v3", help="output subfolder; keep pilots separate")
+    parser.add_argument("--tag", default="final", help="output subfolder; keep pilots separate")
     parser.add_argument("--models", nargs="+", default=["gru", "tcn"])
     parser.add_argument("--dates", nargs="+", default=DATES)
     parser.add_argument("--protocols", nargs="+", default=["loyo", "wf", "loso"])

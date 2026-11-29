@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 
 import numpy as np
 import torch
@@ -65,8 +66,19 @@ class SearchTests(unittest.TestCase):
     def test_refit_trains_exact_epoch_count(self) -> None:
         prepared = prepare(self.train, self.test, self.split, indicators=False)
         _, history = train(legacy_config("gru"), prepared, seed=0, epochs=7, validate=False)
-        self.assertEqual(len(history["train_mse"]), 7)
+        self.assertEqual(len(history["train_loss"]), 7)
         self.assertEqual(history["val_mse"], [])
+
+    def test_every_optimizer_and_loss_option_trains(self) -> None:
+        configs = sample_configs("gru", 32, n_steps=3, seed=0)
+        self.assertEqual({c.optimizer for c in configs}, {"adam", "adamw"})
+        self.assertEqual({c.loss for c in configs}, {"mse", "huber"})
+        prepared = prepare(self.train, self.test, self.split, indicators=False)
+        for optimizer in ("adam", "adamw"):
+            for loss in ("mse", "huber"):
+                cfg = replace(legacy_config("tcn"), optimizer=optimizer, loss=loss)
+                _, history = train(cfg, prepared, seed=0, epochs=2, validate=False)
+                self.assertTrue(np.isfinite(history["train_loss"]).all())
 
     def test_outer_test_target_never_influences_predictions(self) -> None:
         for model, protocol in (("gru", "loyo"), ("tcn", "wf")):
