@@ -6,7 +6,9 @@ Inside one outer fold (the outer test rows are never touched until the end):
    splits used by L0/SCAD. Imputation, scaling and the optional missingness
    indicators are fitted on each inner-fit set only.
 2. Random search: ``n_trials`` configurations, the first being the legacy
-   fixed configuration as a reference point. Each configuration trains on every
+   fixed configuration as a reference point. The candidate list depends only
+   on (model, date), so every outer fold evaluates the same candidates and only
+   the selection differs. Each configuration trains on every
    inner split with early stopping, and its validation-MSE curve is recorded per
    epoch.
 3. Curves are pooled across splits (weighted by validation rows). A split that
@@ -202,9 +204,14 @@ def pooled_curve(curves: list[list[float]], weights: list[int]) -> np.ndarray:
 
 
 def tune_and_predict(train_rows: pd.DataFrame, test_rows: pd.DataFrame, split: TemporalSplit,
-                     model: str, protocol: str, budget: SearchBudget, seed: int,
-                     target: str = TARGET) -> dict:
-    """Run the full nested search for one outer fold; return predictions and logs."""
+                     model: str, protocol: str, budget: SearchBudget, seed: int, *,
+                     config_seed: int, target: str = TARGET) -> dict:
+    """Run the full nested search for one outer fold; return predictions and logs.
+
+    ``config_seed`` fixes the candidate configurations (use one per model and
+    date, so every outer fold evaluates the same candidates); ``seed`` drives
+    weight initialization and batch order for this fold.
+    """
     started = time.time()
     torch.set_num_threads(1)
     folds = inner_splits(train_rows, protocol, target)
@@ -220,7 +227,7 @@ def tune_and_predict(train_rows: pd.DataFrame, test_rows: pd.DataFrame, split: T
         return {"config": cfg.as_dict(), "n_seeds": len(runs), "score_mse": float(curve.min()),
                 "best_epoch": int(curve.argmin()) + 1, "pooled_curve": curve.tolist(), "runs": runs}
 
-    configs = sample_configs(model, budget.n_trials, split.max_month, seed)
+    configs = sample_configs(model, budget.n_trials, split.max_month, config_seed)
     trials = [evaluate(cfg, [0]) for cfg in configs]
     ranked = sorted(range(len(trials)), key=lambda i: trials[i]["score_mse"])[: budget.n_finalists]
     extra = list(range(1, budget.finalist_seeds + 1))
@@ -242,6 +249,8 @@ def tune_and_predict(train_rows: pd.DataFrame, test_rows: pd.DataFrame, split: T
         "y_test": outer.evaluate.y.astype(float),
         "predictions": np.array(predictions),
         "config": cfg.as_dict(),
+        "config_trial": winner["trial"],  # index into the shared candidate list (0 = legacy V2)
+        "config_seed": config_seed,
         "epochs": winner["best_epoch"],
         "inner_score_rmse": float(np.sqrt(winner["score_mse"])),
         "trials": trials,

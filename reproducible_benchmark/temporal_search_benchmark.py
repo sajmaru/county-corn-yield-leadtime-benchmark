@@ -101,7 +101,8 @@ def _run_fold(task: tuple, budget: SearchBudget, path: str) -> str:
     split = build_temporal_split(_data(), date, with_nass=True)
     train, test = outer_split(protocol, fold)
     result = tune_and_predict(train, test, split, model, protocol, budget,
-                              seed=_derived_seed(BASE_SEED, task))
+                              seed=_derived_seed(BASE_SEED, task),
+                              config_seed=_derived_seed(BASE_SEED, (model, date_label)))
     n_inputs = split.n_channels * split.max_month + split.n_static
     result |= {
         "task": task,

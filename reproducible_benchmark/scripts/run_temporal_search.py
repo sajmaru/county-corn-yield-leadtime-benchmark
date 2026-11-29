@@ -74,7 +74,7 @@ def assemble(out_dir: str, fold_dir: str) -> None:
             folds.append({"model": model, "date_label": date_label, "date_order": date_order, "protocol": protocol,
                           "fold": fold, "seed": str(seed), "n": len(pred), "r2": metrics(r["y_test"], pred)["r2"]})
         tuning.append({"model": model, "date_label": date_label, "protocol": protocol, "fold": fold,
-                       "epochs": r["epochs"], "inner_rmse": r["inner_score_rmse"], "seconds": r["seconds"],
+                       "config_trial": r["config_trial"], "epochs": r["epochs"], "inner_rmse": r["inner_score_rmse"], "seconds": r["seconds"],
                        "n_inner_splits": r["n_inner_splits"], "hit_max_epochs": r["epochs"] >= r["config"]["max_epochs"],
                        "code_commit": r["code_commit"],
                        "n_diverged_inner_fits": sum(h.get("diverged", False) for t in r["trials"]

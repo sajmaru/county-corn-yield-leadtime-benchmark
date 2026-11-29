@@ -95,9 +95,9 @@ class SearchTests(unittest.TestCase):
 
     def test_outer_test_target_never_influences_predictions(self) -> None:
         for model, protocol in (("gru", "loyo"), ("tcn", "wf")):
-            first = tune_and_predict(self.train, self.test, self.split, model, protocol, TINY, seed=1)
+            first = tune_and_predict(self.train, self.test, self.split, model, protocol, TINY, seed=1, config_seed=7)
             mutated = self.test.assign(**{TARGET: self.test[TARGET] * 3 + 50})
-            second = tune_and_predict(self.train, mutated, self.split, model, protocol, TINY, seed=1)
+            second = tune_and_predict(self.train, mutated, self.split, model, protocol, TINY, seed=1, config_seed=7)
             np.testing.assert_array_equal(first["predictions"], second["predictions"])
             self.assertEqual(first["predictions"].shape, (TINY.n_seeds, len(self.test)))
             self.assertEqual(first["epochs"], len(first["final_train_curves"][0]))
