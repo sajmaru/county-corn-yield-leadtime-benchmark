@@ -124,12 +124,31 @@ def select_features_train_only(
         )
         return candidates, ranking
 
+    ranking = rank_features(train, candidates, target, cfg)
+    ranking["selected"] = ranking["rank"] <= cfg.max_features
+    ranking["selection_method"] = selection_method(cfg)
+    selected = ranking.loc[ranking["selected"], "feature"].tolist()
+    return selected, ranking
+
+
+def rank_features(
+    train: pd.DataFrame,
+    candidates: list[str],
+    target: str = TARGET,
+    config: SelectionConfig | None = None,
+    n_jobs: int = -1,
+) -> pd.DataFrame:
+    """Rank cleaned ``candidates`` by mean |TreeSHAP| of an RF fitted on ``train`` only.
+
+    Always ranks, whatever the pool size; ``n_jobs`` does not change the result.
+    """
+    cfg = config or SelectionConfig()
     x_train, y_train = _prepare_selection_arrays(train, candidates, target)
     model = RandomForestRegressor(
         n_estimators=cfg.n_estimators,
         max_depth=cfg.max_depth,
         min_samples_leaf=cfg.min_samples_leaf,
-        n_jobs=-1,
+        n_jobs=n_jobs,
         random_state=cfg.random_state,
     )
     model.fit(x_train, y_train)
@@ -139,18 +158,13 @@ def select_features_train_only(
     shap_values = explainer.shap_values(sample, check_additivity=False)
     importance = np.abs(shap_values).mean(axis=0)
     order = np.argsort(importance)[::-1]
-
-    ranking = pd.DataFrame(
+    return pd.DataFrame(
         {
             "feature": [candidates[i] for i in order],
             "rank": range(1, len(candidates) + 1),
             "importance": importance[order],
         }
     )
-    ranking["selected"] = ranking["rank"] <= cfg.max_features
-    ranking["selection_method"] = selection_method(cfg)
-    selected = ranking.loc[ranking["selected"], "feature"].tolist()
-    return selected, ranking
 
 
 def _prepare_selection_arrays(

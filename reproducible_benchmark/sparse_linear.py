@@ -176,26 +176,13 @@ def fit_predict_sparse(
 ) -> tuple[np.ndarray, np.ndarray, dict[str, object]]:
     """Tune on inner splits of ``train``, refit on ``train``, and predict ``test``."""
     search = build_search(model_name, config)
-    outer = _prepare(train, test, features, target, model_name)
+    outer = prepare_arrays(train, test, features, target, model_name)
     splits = [
-        _prepare(inner_train, inner_val, features, target, model_name)
+        prepare_arrays(inner_train, inner_val, features, target, model_name)
         for inner_train, inner_val in inner_splits(train, protocol, target)
     ]
-    grid = search.grid(outer, splits)
-
-    squared_error = np.zeros(len(grid))
-    n_validation = 0
-    nonconverged = 0
-    for arrays in splits:
-        scored = search.predict_grid(arrays, grid)
-        squared_error += ((scored.predictions - arrays.y_eval[:, None]) ** 2).sum(axis=0)
-        n_validation += len(arrays.y_eval)
-        nonconverged += scored.nonconverged
-    inner_mse = squared_error / n_validation
+    grid, inner_mse, final = score_grid(search, outer, splits)
     best = int(np.argmin(inner_mse))
-
-    final = search.predict_grid(outer, grid)
-    nonconverged += final.nonconverged
     params = grid[best]
     info: dict[str, object] = {
         "tuning_method": search.method,
@@ -205,12 +192,31 @@ def fit_predict_sparse(
         "tuning_grid_size": len(grid),
         "tuning_boundary": ";".join(search.boundary(params, grid)) or "none",
         "tuning_n_nonzero": int(final.n_nonzero[best]),
-        "tuning_nonconverged_fits": int(nonconverged),
+        "tuning_nonconverged_fits": int(final.nonconverged),
     }
     return outer.y_eval, final.predictions[:, best], info
 
 
-def _prepare(
+def score_grid(search, outer: _Arrays, splits: list[_Arrays]) -> tuple[list[dict], np.ndarray, _GridPredictions]:
+    """Pooled inner-validation MSE and outer-test predictions for every grid point.
+
+    The returned ``nonconverged`` count covers the inner and the outer fits.
+    """
+    grid = search.grid(outer, splits)
+    squared_error = np.zeros(len(grid))
+    n_validation = 0
+    nonconverged = 0
+    for arrays in splits:
+        scored = search.predict_grid(arrays, grid)
+        squared_error += ((scored.predictions - arrays.y_eval[:, None]) ** 2).sum(axis=0)
+        n_validation += len(arrays.y_eval)
+        nonconverged += scored.nonconverged
+    final = search.predict_grid(outer, grid)
+    final = _GridPredictions(final.predictions, final.n_nonzero, final.nonconverged + nonconverged)
+    return grid, squared_error / n_validation, final
+
+
+def prepare_arrays(
     fit_rows: pd.DataFrame,
     eval_rows: pd.DataFrame,
     features: list[str],

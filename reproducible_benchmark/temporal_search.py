@@ -35,6 +35,7 @@ from torch import nn
 
 from .config import TARGET
 from .inner_cv import inner_splits
+from .nested_common import pooled_curve
 from .temporal_cv import _standardize
 from .temporal_data import TemporalSplit, to_tensors
 from .temporal_tuned_models import NeuralConfig, build_tuned_model, tcn_receptive_field
@@ -194,13 +195,6 @@ def train(cfg: NeuralConfig, prepared: Prepared, seed: int, epochs: int | None =
         elif epoch - history["best_epoch"] >= cfg.patience:
             break
     return model, history
-
-
-def pooled_curve(curves: list[list[float]], weights: list[int]) -> np.ndarray:
-    """Row-weighted mean validation MSE per epoch; short curves keep their last value."""
-    length = max(len(c) for c in curves)
-    padded = np.array([c + [c[-1]] * (length - len(c)) for c in curves])
-    return (padded * np.array(weights)[:, None]).sum(axis=0) / sum(weights)
 
 
 def tune_and_predict(train_rows: pd.DataFrame, test_rows: pd.DataFrame, split: TemporalSplit,
