@@ -12,6 +12,7 @@ from reproducible_benchmark.uncertainty import (
     adjacent_date_effects,
     cluster_bootstrap_intervals,
     paired_model_difference,
+    seed_mean_paired_difference,
 )
 
 
@@ -118,6 +119,18 @@ class UncertaintyTests(unittest.TestCase):
         self.assertGreater(row["pooled_delta_r2"], 0)
         with self.assertRaisesRegex(ValueError, "identical OOF rows"):
             paired_model_difference(reference, challenger.iloc[1:], n_boot=20)
+
+    def test_seed_mean_difference_averages_seed_pairs(self) -> None:
+        reference = self.oof[self.oof["date_label"] == "Jul 1"]  # error 10
+        good = self.oof[self.oof["date_label"] == "Aug 1"]  # error 0
+        bad = good.assign(predicted=good["predicted"] + 4.0)  # error 4
+        row = seed_mean_paired_difference([reference], [good, bad], n_boot=50, seed=3)
+        self.assertEqual(row["n_seed_pairs"], 2)  # one deterministic reference, cycled
+        self.assertAlmostEqual(row["pooled_delta_rmse"], ((0 - 10) + (4 - 10)) / 2)
+        single = paired_model_difference(reference, good, n_boot=50, seed=3)
+        same = seed_mean_paired_difference([reference, reference], [good, good], n_boot=50, seed=3)
+        metrics = [k for k in single if k != "n_seed_pairs"]
+        self.assertEqual({k: single[k] for k in metrics}, {k: same[k] for k in metrics})
 
     def test_holm_matches_hand_computation(self) -> None:
         adjusted = holm(pd.Series([0.01, 0.04, 0.03, 0.5]))

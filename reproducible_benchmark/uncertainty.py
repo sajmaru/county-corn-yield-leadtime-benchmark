@@ -159,6 +159,39 @@ def paired_model_difference(
     Reuses the adjacent-date paired bootstrap: "early" is the reference and
     "late" the challenger, so positive R2 / negative RMSE favor the challenger.
     """
+    return seed_mean_paired_difference([reference], [challenger], n_boot=n_boot, seed=seed)
+
+
+def seed_mean_paired_difference(
+    references: Sequence[pd.DataFrame],
+    challengers: Sequence[pd.DataFrame],
+    *,
+    n_boot: int = 2000,
+    seed: int = 42,
+) -> dict[str, float]:
+    """Seed-averaged pooled challenger-minus-reference metrics with year-cluster intervals.
+
+    Each list holds one OOF frame per training seed. Runs are paired by index,
+    cycling the shorter list (a deterministic model has one run). Every pair
+    uses the same year resamples, so bootstrap draws are averaged elementwise.
+    """
+    n_pairs = max(len(references), len(challengers))
+    results = [
+        _paired_date_draws(_paired_rows(references[i % len(references)], challengers[i % len(challengers)]),
+                           n_boot=n_boot, seed=seed)
+        for i in range(n_pairs)
+    ]
+    row: dict[str, float] = {"n_matched": len(references[0]), "n_year_clusters": results[0][2],
+                             "n_seed_pairs": n_pairs}
+    for metric in CORE_METRICS:
+        draws = np.mean([draw[metric] for _, draw, _ in results], axis=0)
+        row[f"pooled_delta_{metric}"] = float(np.mean([estimate[metric] for estimate, _, _ in results]))
+        row[f"pooled_delta_{metric}_ci_low"] = float(np.quantile(draws, 0.025))
+        row[f"pooled_delta_{metric}_ci_high"] = float(np.quantile(draws, 0.975))
+    return row
+
+
+def _paired_rows(reference: pd.DataFrame, challenger: pd.DataFrame) -> pd.DataFrame:
     columns = ["FIPS", "year", "observed", "predicted"]
     paired = reference[columns].merge(
         challenger[columns],
@@ -171,13 +204,7 @@ def paired_model_difference(
         raise ValueError("Reference and challenger do not contain identical OOF rows")
     if not np.allclose(paired["observed_early"], paired["observed_late"]):
         raise ValueError("Reference and challenger have different observed targets")
-    estimates, draws, n_clusters = _paired_date_draws(paired, n_boot=n_boot, seed=seed)
-    row: dict[str, float] = {"n_matched": len(paired), "n_year_clusters": n_clusters}
-    for metric in CORE_METRICS:
-        row[f"pooled_delta_{metric}"] = estimates[metric]
-        row[f"pooled_delta_{metric}_ci_low"] = float(np.quantile(draws[metric], 0.025))
-        row[f"pooled_delta_{metric}_ci_high"] = float(np.quantile(draws[metric], 0.975))
-    return row
+    return paired
 
 
 def _bootstrap_metric_draws(
@@ -206,22 +233,23 @@ def _paired_date_draws(
     n_boot: int,
     seed: int,
 ) -> tuple[dict[str, float], dict[str, np.ndarray], int]:
-    clusters = [group for _, group in paired.groupby("year", sort=True)]
-    estimates = _metric_differences(paired)
+    columns = ["observed_early", "predicted_early", "observed_late", "predicted_late"]
+    clusters = [group[columns].to_numpy(dtype=float) for _, group in paired.groupby("year", sort=True)]
+    estimates = _metric_differences(paired[columns].to_numpy(dtype=float))
     rng = np.random.default_rng(seed)
     draws = {metric: np.empty(n_boot, dtype=float) for metric in CORE_METRICS}
     for index in range(n_boot):
         sample = rng.integers(0, len(clusters), size=len(clusters))
-        sampled = pd.concat([clusters[item] for item in sample], ignore_index=True)
-        values = _metric_differences(sampled)
+        values = _metric_differences(np.concatenate([clusters[item] for item in sample]))
         for metric in CORE_METRICS:
             draws[metric][index] = values[metric]
     return estimates, draws, len(clusters)
 
 
-def _metric_differences(paired: pd.DataFrame) -> dict[str, float]:
-    early = _core_metrics(paired["observed_early"], paired["predicted_early"])
-    late = _core_metrics(paired["observed_late"], paired["predicted_late"])
+def _metric_differences(paired: np.ndarray) -> dict[str, float]:
+    """Columns: observed/predicted for the reference (early), then the challenger (late)."""
+    early = _core_metrics(paired[:, 0], paired[:, 1])
+    late = _core_metrics(paired[:, 2], paired[:, 3])
     return {metric: late[metric] - early[metric] for metric in CORE_METRICS}
 
 
