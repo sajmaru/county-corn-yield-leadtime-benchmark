@@ -48,8 +48,12 @@ def families() -> dict[str, list[tuple[str, str]]]:
     }
 
 
+NEEDED = {*COLUMNS, "model", "pipeline", "variant"}  # OOF files have ~40 columns; load only these (memory)
+
+
 def _read(path, rename: dict | None = None, **assign) -> pd.DataFrame:
-    frame = pd.read_csv(path, dtype={"fold": str, "FIPS": str, "seed": str}, low_memory=False)
+    frame = pd.read_csv(path, dtype={"fold": str, "FIPS": str, "seed": str}, low_memory=False,
+                        usecols=lambda column: column in NEEDED)
     frame = frame.rename(columns=rename or {}).assign(**assign)
     if "date_label" not in frame or frame["experiment"].eq("model_comparison").all():
         frame["date_label"] = BROAD_POOL
