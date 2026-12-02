@@ -78,7 +78,8 @@ script also scores learned models on exactly those rows.
 `run_uncertainty.py` resamples walk-forward test years as clusters and reports
 95% percentile intervals for pooled R², RMSE, and MAE. Adjacent forecast dates
 are compared on identical FIPS-year rows with paired year-cluster resampling.
-July-to-August is marked confirmatory; all other adjacent pairs are explicitly
+July-to-August is the main comparison of interest (it was not formally registered, so it is not
+called confirmatory); all other adjacent pairs are explicitly
 exploratory. The script rejects missing dates, mismatched samples, and stale
 matrix hashes rather than quietly comparing convenient leftovers.
 

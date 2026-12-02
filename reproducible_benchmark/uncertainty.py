@@ -132,7 +132,7 @@ def adjacent_date_effects(
                         "improvement_ci_low": improvement_low,
                         "improvement_ci_high": improvement_high,
                         "claim_scope": (
-                            "confirmatory_july_to_august"
+                            "main_comparison_july_to_august"
                             if (early_label, late_label) == ("Jul 1", "Aug 1")
                             else "exploratory"
                         ),

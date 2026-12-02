@@ -6,7 +6,8 @@ Writes to ``outputs/tables`` and ``outputs/figures``:
 * ``v3_saturation.csv`` + ``fig_v3_saturation``: best inner RMSE vs number of random configurations;
 * ``fig_v3_learning_curves``: inner-validation curves of the winning configurations (R3-Q2b/Q3c);
 * ``v3_screening_table.csv``: pooled R2 with tuned depth vs paper depth (k=81) vs no screening (R3-Q1/Q7a);
-* ``v3_hgb_cap_sensitivity.csv``: HGB with the 5,000- vs 10,000-round cap (plan 15.10).
+* ``v3_hgb_cap_sensitivity.csv``: HGB with the 5,000- vs 10,000-round cap (plan 15.10);
+* ``v3_fold_level_distribution.csv``: per-fold R2 spread for tuned depth vs k=81 (where the Ridge/SCAD instability sits).
 
 HGB comes from the cap-10,000 rerun; the other tabular models from the first run.
 
@@ -156,6 +157,21 @@ def hgb_cap_sensitivity() -> pd.DataFrame:
     return out.reset_index()
 
 
+def fold_level_distribution() -> pd.DataFrame:
+    """Lead-time outer folds (seed-mean R2 per fold): median, tail and the single worst fold per model and pipeline."""
+    per_fold = tabular_csv("per_fold", dtype={"fold": str, "seed": str})
+    per_fold = per_fold[(per_fold["experiment"] == "leadtime") & per_fold["pipeline"].isin(["tuned", "k81"])]
+    folds = per_fold.groupby(["model", "pipeline", "date_label", "protocol", "fold"], as_index=False)["r2"].mean()
+    rows = []
+    for (model, pipeline), g in folds.groupby(["model", "pipeline"]):
+        worst = g.loc[g["r2"].idxmin()]
+        rows.append({"model": model, "pipeline": pipeline, "n_folds": len(g), "median_r2": g["r2"].median(),
+                     "p05_r2": g["r2"].quantile(0.05), "share_below_0": (g["r2"] < 0).mean(),
+                     "share_below_minus_1": (g["r2"] < -1).mean(), "worst_r2": worst["r2"],
+                     "worst_fold": f"{worst['protocol']} {worst['date_label']} fold {worst['fold']}"})
+    return pd.DataFrame(rows)
+
+
 def save(fig, name: str) -> None:
     FIG_DIR.mkdir(parents=True, exist_ok=True)
     for ext in ("png", "pdf"):
@@ -168,7 +184,7 @@ def main() -> None:
     neural_tuning = pd.read_csv(NEURAL / "neural_tuned_tuning.csv")
     outputs = {"v3_hyperparameter_summary": hyperparameter_summary(neural_tuning),
                "v3_saturation": saturation(neural), "v3_screening_table": screening_table(),
-               "v3_hgb_cap_sensitivity": hgb_cap_sensitivity()}
+               "v3_hgb_cap_sensitivity": hgb_cap_sensitivity(), "v3_fold_level_distribution": fold_level_distribution()}
     for name, frame in outputs.items():
         frame.to_csv(TABLE_DIR / f"{name}.csv", index=False)
         print(f"Wrote {name}.csv ({len(frame)} rows)")

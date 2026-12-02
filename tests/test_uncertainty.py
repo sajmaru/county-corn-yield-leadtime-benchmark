@@ -71,7 +71,7 @@ class UncertaintyTests(unittest.TestCase):
             (effects["early_date"] == "Jul 1")
             & (effects["late_date"] == "Aug 1")
         ]
-        self.assertEqual(set(jul_aug["claim_scope"]), {"confirmatory_july_to_august"})
+        self.assertEqual(set(jul_aug["claim_scope"]), {"main_comparison_july_to_august"})
         self.assertEqual(set(jul_aug["n_matched"]), {6})
         self.assertGreater(jul_aug.loc[jul_aug["metric"] == "r2", "improvement"].iloc[0], 0)
         rmse = jul_aug[jul_aug["metric"] == "rmse"].iloc[0]
