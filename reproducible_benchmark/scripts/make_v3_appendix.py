@@ -5,7 +5,10 @@ Writes to ``outputs/tables`` and ``outputs/figures``:
 * ``v3_hyperparameter_summary.csv``: chosen depth / rounds / epochs, boundary hits, how often trial 0 (V2) won;
 * ``v3_saturation.csv`` + ``fig_v3_saturation``: best inner RMSE vs number of random configurations;
 * ``fig_v3_learning_curves``: inner-validation curves of the winning configurations (R3-Q2b/Q3c);
-* ``v3_screening_table.csv``: pooled R2 with tuned depth vs paper depth (k=81) vs no screening (R3-Q1/Q7a).
+* ``v3_screening_table.csv``: pooled R2 with tuned depth vs paper depth (k=81) vs no screening (R3-Q1/Q7a);
+* ``v3_hgb_cap_sensitivity.csv``: HGB with the 5,000- vs 10,000-round cap (plan 15.10).
+
+HGB comes from the cap-10,000 rerun; the other tabular models from the first run.
 
     python -m reproducible_benchmark.scripts.make_v3_appendix
 """
@@ -26,9 +29,16 @@ from reproducible_benchmark.config import TABLE_DIR  # noqa: E402
 
 FIG_DIR = TABLE_DIR.parent / "figures"
 TABULAR = TABLE_DIR / "tabular_tuned" / "final"
+HGB_RERUN = TABLE_DIR / "tabular_tuned" / "hgb_cap10k"
 NEURAL = TABLE_DIR / "neural_tuned" / "final"
 CURVE_CELL = "End of season"  # one representative date for the curve figure
 N_PERMUTATIONS = 500
+
+
+def tabular_csv(name: str, **kwargs) -> pd.DataFrame:
+    """First-run tabular output, with the HGB rows taken from the cap-10,000 rerun."""
+    first, rerun = (pd.read_csv(d / f"tabular_tuned_{name}.csv", **kwargs) for d in (TABULAR, HGB_RERUN))
+    return pd.concat([first[first["model"] != "hgb"], rerun[rerun["model"] == "hgb"]], ignore_index=True)
 
 
 def load_neural_folds() -> list[dict]:
@@ -42,7 +52,7 @@ def load_neural_folds() -> list[dict]:
 
 
 def hyperparameter_summary(neural_tuning: pd.DataFrame) -> pd.DataFrame:
-    tab = pd.read_csv(TABULAR / "tabular_tuned_tuning.csv")
+    tab = tabular_csv("tuning")
     tab = tab[tab["pipeline"] == "tuned"].assign(
         paper_depth=lambda d: np.minimum(81, d["pool_size"]), boundary_hit=lambda d: d["boundary"] != "none")
     rows = []
@@ -69,7 +79,7 @@ def expected_best(scores: np.ndarray, rng) -> np.ndarray:
 
 
 def saturation(neural: list[dict]) -> pd.DataFrame:
-    trials = pd.read_csv(TABULAR / "tabular_tuned_trials.csv", usecols=["model", "experiment", "date_label", "protocol",
+    trials = tabular_csv("trials", usecols=["model", "experiment", "date_label", "protocol",
                                                                         "fold", "trial", "score_rmse"])
     groups = [(m, g["score_rmse"].to_numpy()) for (m, *_), g in
               trials.groupby(["model", "experiment", "date_label", "protocol", "fold"])]
@@ -106,7 +116,7 @@ def plot_learning_curves(neural: list[dict]) -> None:
         if f["task"][1] == CURVE_CELL:
             best = min(f["finalists"], key=lambda x: x["score_mse"])
             curves[f["task"][0]].append(np.sqrt(best["pooled_curve"]))
-    for path in (TABULAR / "folds").glob(f"hgb__leadtime__{CURVE_CELL.replace(' ', '_')}__*.pkl"):
+    for path in (HGB_RERUN / "folds").glob(f"hgb__leadtime__{CURVE_CELL.replace(' ', '_')}__*.pkl"):
         with open(path, "rb") as handle:
             curves["hgb"].append(np.sqrt(pickle.load(handle)["winner_curve"]))
     fig, axes = plt.subplots(1, 3, figsize=(11, 3.4))
@@ -127,11 +137,23 @@ def plot_learning_curves(neural: list[dict]) -> None:
 
 
 def screening_table() -> pd.DataFrame:
-    res = pd.read_csv(TABULAR / "tabular_tuned_results.csv")
+    res = tabular_csv("results")
     wide = res.pivot_table(index=["experiment", "date_order", "date_label", "protocol", "model"], columns="pipeline",
                            values="r2_mean").reset_index().sort_values(["experiment", "date_order", "protocol", "model"])
     return wide.rename(columns={"tuned": "r2_tuned_depth", "k81": "r2_paper_depth_81", "all": "r2_no_screening"}) \
         .drop(columns="date_order")
+
+
+def hgb_cap_sensitivity() -> pd.DataFrame:
+    keys = ["experiment", "date_label", "protocol", "pipeline"]
+    runs = {"cap5000": TABULAR, "cap10000": HGB_RERUN}
+    r2 = {f"r2_{tag}": pd.read_csv(d / "tabular_tuned_results.csv").query("model == 'hgb'").set_index(keys)["r2_mean"]
+          for tag, d in runs.items()}
+    hit = {f"share_folds_at_cap_{tag}": pd.read_csv(d / "tabular_tuned_tuning.csv").query("model == 'hgb'")
+           .groupby(keys)["hit_max_rounds"].mean() for tag, d in runs.items()}
+    out = pd.DataFrame({**r2, **hit})
+    out["delta_r2"] = out["r2_cap10000"] - out["r2_cap5000"]
+    return out.reset_index()
 
 
 def save(fig, name: str) -> None:
@@ -145,7 +167,8 @@ def main() -> None:
     neural = load_neural_folds()
     neural_tuning = pd.read_csv(NEURAL / "neural_tuned_tuning.csv")
     outputs = {"v3_hyperparameter_summary": hyperparameter_summary(neural_tuning),
-               "v3_saturation": saturation(neural), "v3_screening_table": screening_table()}
+               "v3_saturation": saturation(neural), "v3_screening_table": screening_table(),
+               "v3_hgb_cap_sensitivity": hgb_cap_sensitivity()}
     for name, frame in outputs.items():
         frame.to_csv(TABLE_DIR / f"{name}.csv", index=False)
         print(f"Wrote {name}.csv ({len(frame)} rows)")
