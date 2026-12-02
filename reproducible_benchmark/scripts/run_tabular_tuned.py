@@ -48,6 +48,7 @@ def parse_args() -> argparse.Namespace:
     for field, default in asdict(TabularBudget()).items():
         parser.add_argument(f"--{field.replace('_', '-')}", type=int, default=default)
     parser.add_argument("--n-jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    parser.add_argument("--order-file", help="fold-file stems (one per line), longest first; must list every task")
     parser.add_argument("--assemble-only", action="store_true")
     return parser.parse_args()
 
@@ -58,6 +59,10 @@ def build_tasks(args) -> list[tuple]:
         cells.append(("model_comparison", BROAD_POOL))
     tasks = [(m, e, d, p, f) for m in args.models for e, d in cells for p in args.protocols
              for f in outer_folds(p)[: args.max_folds]]
+    stem = lambda t: "__".join(map(str, t)).replace(" ", "_")  # noqa: E731 - same as the fold file name
+    if args.order_file:  # start the slowest folds first so the last wave is short (known durations)
+        rank = {line.strip(): i for i, line in enumerate(open(args.order_file)) if line.strip()}
+        return sorted(tasks, key=lambda t: rank[stem(t)])  # KeyError = task missing from the file
     # Largest pools first (broad pool, End of season, ...); models interleaved so long HGB/RF
     # jobs start early but never fill every worker at once (RF forests are memory-heavy).
     return sorted(tasks, key=lambda t: (-DATE_ORDER[t[2]], TABULAR_MODELS.index(t[0])))

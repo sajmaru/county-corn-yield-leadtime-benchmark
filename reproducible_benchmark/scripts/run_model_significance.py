@@ -64,8 +64,11 @@ def _read(path, rename: dict | None = None, **assign) -> pd.DataFrame:
     return frame
 
 
-def load_predictions(tabular_tag: str) -> pd.DataFrame:
-    """All available prediction sets, labelled ``<model>_<version>``."""
+def load_predictions(tabular_tag: str, hgb_tag: str | None = None) -> pd.DataFrame:
+    """All available prediction sets, labelled ``<model>_<version>``.
+
+    ``hgb_tag``: a HGB-only rerun (larger round cap) that replaces the HGB rows of ``tabular_tag``.
+    """
     sparse = TABLE_DIR / "sparse_linear"
     tuned = TABLE_DIR / "tabular_tuned" / tabular_tag / "tabular_tuned_oof.csv"
     frames = [
@@ -82,6 +85,9 @@ def load_predictions(tabular_tag: str) -> pd.DataFrame:
     frames.append(neural)
     if tuned.exists():
         tabular = _read(tuned)
+        if hgb_tag:
+            rerun = _read(TABLE_DIR / "tabular_tuned" / hgb_tag / "tabular_tuned_oof.csv")
+            tabular = pd.concat([tabular[tabular["model"] != "hgb"], rerun[rerun["model"] == "hgb"]], ignore_index=True)
         tabular["name"] = tabular["model"] + "_" + tabular["pipeline"]
         frames.append(tabular)
     else:
@@ -119,12 +125,14 @@ def compare(key: tuple, challenger: str, reference: str, new: pd.DataFrame, ref:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--tabular-tag", default="final", help="Workstream C output folder")
+    parser.add_argument("--hgb-tag", default=None, help="HGB-only rerun folder that replaces the HGB predictions")
+    parser.add_argument("--output", default="model_significance_v3.csv", help="file name in outputs/tables")
     parser.add_argument("--n-boot", type=int, default=2000)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--n-jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     args = parser.parse_args()
 
-    data = load_predictions(args.tabular_tag)
+    data = load_predictions(args.tabular_tag, args.hgb_tag)
     groups = {key: dict(tuple(g.groupby("name"))) for key, g in data.groupby(KEYS)}
     tasks = []
     for family, pairs in families().items():
@@ -149,7 +157,7 @@ def main() -> None:
     order = {label: i for i, label in enumerate([d.label for d in FORECAST_DATES] + [BROAD_POOL])}
     results = results.sort_values(["family", "reference", "challenger", "experiment", "date_label", "protocol"],
                                   key=lambda c: c.map(order) if c.name == "date_label" else c)
-    path = TABLE_DIR / "model_significance_v3.csv"
+    path = TABLE_DIR / args.output
     results.to_csv(path, index=False)
     print(f"Wrote {path}: " + ", ".join(f"{f} {n}" for f, n in results["family"].value_counts().items()))
     view = ["family", "challenger", "reference", "date_label", "protocol", "pooled_delta_r2",
